@@ -60,6 +60,13 @@ APRK_DEFAULT_SESSION = bytes([0x02, 0x10, 0x01, 0, 0, 0, 0, 0])
 APRK_IDLE, APRK_ASK, APRK_WAIT_QUIET, APRK_ACTIVE, APRK_FAILED = range(5)
 APRK_REPLY_FRAMES = int(0.4 / DT_CTRL)
 APRK_QUIET_NANOS = 100_000_000
+# Fork-only Spas2Only burst (Sorento HEV, dev-branch behaviour): sending SPAS2
+# continuously for ~0.5 s makes the ESC switch ACC/FCA/AVH off. Modes 3/4 send
+# SPAS2 in bursts (on/off) so it never runs 0.5 s in a row (3: 0.35 s on, 4: 0.45 s
+# on, both 0.1 s off). A new burst session starts its off-gap after the last
+# SPAS2 frame of any session, so a restart never extends a run past 0.5 s.
+SPAS2_BURST_ON = {3: int(0.35 / DT_CTRL), 4: int(0.45 / DT_CTRL)}
+SPAS2_BURST_OFF = int(0.1 / DT_CTRL)
 CANFD_JERK_ERROR_DELAY = 0.5
 CANFD_JERK_ERROR_FILTER_TIME = 0.4
 CANFD_JERK_ERROR_DEADBAND = 0.25
@@ -225,6 +232,9 @@ class CarController(CarControllerBase):
     self.blinker_control = False
     self.kick_output_ready = False  # card owns the shared USB/BLE/native output lease
     self.blinker_kick_mode = 1  # CanfdBlinkerKickMode: 0 only after an ack; anything else (a stored 2/3 too) is 1, piggyback
+    self.spas2_only = 0  # CanfdBlinkerSpas2Only: 0 SPAS1+SPAS2, 1/2 SPAS2 only, 3/4 SPAS2 in bursts
+    self.aprk_spas2_only = 0  # the value the running APRK session started with
+    self.spas2_sent = -SPAS2_BURST_OFF - 1  # last frame any SPAS2 went out; a 3/4 session starts its off-gap after it
     self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked, self.aprk_buses = APRK_IDLE, 0, 0, False, ()
     self.kick_direction = 0  # Fresh common-policy request, supplied by card.
     self.kick_request_id = self.aprk_request_id = None
@@ -280,6 +290,7 @@ class CarController(CarControllerBase):
     opposite = CS.out.rightBlinker if direction == 3 else CS.out.leftBlinker
     want = (self.blinker_control and self.kick_output_ready and direction in (3, 4) and
             CS.out.gearShifter == structs.CarState.GearShifter.drive and not opposite)
+    spas2_only = self.spas2_only
     if self.kick_request_id != self.aprk_request_id:
       # A fresh policy request gets one handshake, including after an earlier
       # failed request. A continuing request never repeatedly retries the ECU.
@@ -296,8 +307,24 @@ class CarController(CarControllerBase):
 
     if not want:
       ret = give_back()
+    elif self.aprk_state != APRK_IDLE and spas2_only != self.aprk_spas2_only:
+      # the value changed mid-session: end it (10 01 if the ECU was silenced)
+      # and start over next frame, so one run is never half one value and half
+      # another (dev-branch behaviour, review 11-19)
+      ret += [CanData(APRK_ADDR, APRK_DEFAULT_SESSION, bus) for bus in self.aprk_buses]
+      self.aprk_state, self.aprk_buses = APRK_IDLE, ()
+    elif self.aprk_state == APRK_IDLE and spas2_only in (1, 3, 4):
+      # Fork-only, dev-branch behaviour: no handshake for SPAS2-only/burst modes.
+      # This car never broadcasts SPAS2 and its SPAS1 never goes quiet, so the
+      # acknowledged handoff below could never complete here. The panda piggyback
+      # holds our SPAS frames behind the stock ones instead.
+      # 3/4: a restart still owes the last burst its gap.
+      start = max(self.frame, self.spas2_sent + SPAS2_BURST_OFF + 1) if spas2_only in SPAS2_BURST_ON else self.frame
+      self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, start, now, False
+      self.aprk_spas2_only = spas2_only
     elif self.aprk_state == APRK_IDLE:
       self.aprk_buses = (self.CAN.ECAN, self.CAN.ACAN)
+      self.aprk_spas2_only = spas2_only
       ret += [CanData(APRK_ADDR, APRK_EXT_SESSION, bus) for bus in self.aprk_buses]
       self.aprk_state, self.aprk_frame, self.aprk_nanos = APRK_ASK, self.frame, now
     elif self.aprk_state == APRK_ASK:
@@ -321,8 +348,15 @@ class CarController(CarControllerBase):
         return give_back()  # the ECU came back: stop before our frames collide with its own
       if self.frame % 100 == 0:
         ret += [make_tester_present_msg(APRK_ADDR, bus, suppress_response=True) for bus in self.aprk_buses]
+      # Fork-only burst (Spas2Only 3/4): skip SPAS frames during the off-gap so
+      # the ESC never sees 0.5 s of our SPAS2 in a row.
+      burst = SPAS2_BURST_ON.get(self.aprk_spas2_only)
+      k = self.frame - self.aprk_frame  # < 0 while a restarted session waits out the gap
+      if burst and (k < 0 or k % (burst + SPAS2_BURST_OFF) >= burst):
+        return ret  # burst gap
       # every frame (100 Hz), twice APRK's 50 Hz: 10-26 APRK stayed on, so its BLINKER_CONTROL 0 frames interleave with ours
       ret.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, self.frame, self.blinker_side == 3, self.blinker_side == 4))
+      self.spas2_sent = self.frame
     return ret
 
   def update(self, CC, CS, now_nanos):
@@ -374,6 +408,7 @@ class CarController(CarControllerBase):
       self.blinker_control = (any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in self.CP.safetyConfigs)
                               and params.get_bool("CanfdBlinkerKick"))
       self.blinker_kick_mode = params.get_int("CanfdBlinkerKickMode")
+      self.spas2_only = params.get_int("CanfdBlinkerSpas2Only")
       self.hapticFeedbackWhenSpeedCamera = int(params.get_int("HapticFeedbackWhenSpeedCamera"))
 
       self.button_spam1 = params.get_int("CruiseButtonTest1")
