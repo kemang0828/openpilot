@@ -323,7 +323,7 @@ class HudRenderer(Widget):
     self._draw_temp_boxes(rect, badge)
 
 
-  def _draw_egpu_badge(self, rect: rl.Rectangle) -> rl.Rectangle | None:
+  def _draw_egpu_badge(self, rect: rl.Rectangle):
     # Keep runtime state visible while the shared USB hub re-enumerates; a
     # transient missing sysfs sample must not hide loading or failure details.
     if not (getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
@@ -373,7 +373,7 @@ class HudRenderer(Widget):
     )
     return badge
 
-  def _draw_temp_boxes(self, rect: rl.Rectangle, badge: rl.Rectangle | None) -> None:
+  def _draw_temp_boxes(self, rect: rl.Rectangle, badge) -> None:
     # Comma (C) and Jetson (J) temperatures under the jetSON badge.
     # Photo reference: green boxes "C 59.4°C" / "J 39.8°C" side by side.
     # C comes from deviceState.cpuTempC; J comes from ui_state.jetlink_temp_c
@@ -387,7 +387,7 @@ class HudRenderer(Widget):
     pad_x, pad_y = 10, 5
     gap = 6
 
-    def box_spec(label: str, temp: float | None):
+    def box_spec(label: str, temp):
       text = f"{label} {temp:.1f}°C" if temp is not None else f"{label} --°C"
       if temp is None:
         color = rl.Color(150, 150, 150, 230)
@@ -552,7 +552,7 @@ class HudRenderer(Widget):
       rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, 1.0, wheel_color)
 
 
-  def _get_cpu_temp_c(self) -> float | None:
+  def _get_cpu_temp_c(self):
     try:
       ds = ui_state.sm['deviceState']
       cpu_temps = getattr(ds, 'cpuTempC', None)
