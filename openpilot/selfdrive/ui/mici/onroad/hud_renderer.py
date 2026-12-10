@@ -206,7 +206,7 @@ class HudRenderer(Widget):
     self._txt_wheel: rl.Texture = gui_app.texture('icons_mici/carrot_wheel.png', 50, 50) # 당근 휠
     self._txt_wheel_critical: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_critical.png', 50, 50) # 당근 휠 위험
     self._txt_wheel_lane: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_lane.png', 100, 50) # 당근 레인모드
-    self._txt_wheel_cap: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_cap.png', 50, 50) # 당근 휠 중앙 당근맨
+    self._txt_wheel_cap: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_cap.png', 50, 50) # 당근 휠 ���앙 당근맨
 
     self._txt_exclamation_point: rl.Texture = gui_app.texture('icons_mici/exclamation_point.png', 44, 44)
 
@@ -407,10 +407,13 @@ class HudRenderer(Widget):
     j_w = j_size.x + pad_x * 2
 
     if badge is not None:
-      # Left-align under the badge: the two boxes together are wider than the
-      # badge, so right-aligning pushed them left over the date text
-      # ("12-10") drawn to the left. Left-align keeps them clear of the date.
-      x = badge.x
+      # Right-align to the screen's right edge (same 24px margin as the
+      # badge: badge.x + badge.width == rect.x + rect.width - 24), so the
+      # J box is never clipped on the right. At font 18 the two boxes are
+      # narrow enough that right-aligning still clears the date text
+      # ("12-10(목)") drawn to the left.
+      total_w = c_w + gap + j_w
+      x = badge.x + badge.width - total_w
       top = badge.y + badge.height + 8
     else:
       right = rect.x + rect.width - 24
