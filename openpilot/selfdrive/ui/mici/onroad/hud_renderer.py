@@ -383,7 +383,7 @@ class HudRenderer(Widget):
     cpu_temp = self._get_cpu_temp_c()
     jet_temp = getattr(ui_state, 'jetlink_temp_c', None)
 
-    font_size = 22
+    font_size = 18
     pad_x, pad_y = 10, 5
     gap = 6
 
@@ -407,13 +407,15 @@ class HudRenderer(Widget):
     j_w = j_size.x + pad_x * 2
 
     if badge is not None:
-      right = badge.x + badge.width
+      # Left-align under the badge: the two boxes together are wider than the
+      # badge, so right-aligning pushed them left over the date text
+      # ("12-10") drawn to the left. Left-align keeps them clear of the date.
+      x = badge.x
       top = badge.y + badge.height + 8
     else:
       right = rect.x + rect.width - 24
       top = rect.y + 12
-
-    x = right - (c_w + gap + j_w)
+      x = right - (c_w + gap + j_w)
     for text, font, size, color, w in (
       (c_text, c_font, c_size, c_color, c_w),
       (j_text, j_font, j_size, j_color, j_w),
