@@ -24,6 +24,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 from openpilot.common.params import Params
+from openpilot.common.runtime_diagnostics import PhaseTiming
 
 # EPS faults if you apply torque while the steering angle is above 90 degrees for more than 1 second
 # All slightly below EPS thresholds to avoid fault
@@ -53,7 +54,7 @@ APRK_ADDR = 0x7B1
 APRK_EXT_SESSION = bytes([0x02, 0x10, 0x03, 0, 0, 0, 0, 0])
 APRK_COM_DISABLE = bytes([0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0])
 APRK_DEFAULT_SESSION = bytes([0x02, 0x10, 0x01, 0, 0, 0, 0, 0])
-# Handoff like spas.Session: SPAS frames go out only after the ECU answered 10 03 (50 03) and its own SPAS1/SPAS2 stayed
+# Acknowledged handoff: SPAS frames go out only after the ECU answered 10 03 (50 03) and its own SPAS1/SPAS2 stayed
 # off ECAN for 0.1 s; they stop the moment a stock frame shows up again. On the Ioniq 5 PE the ECU never answered on bus 0
 # (0 of ~140, 10-26..30) and frames written over the live stock stream caused bus-offs, so the request also goes to ACAN,
 # where a second SPAS1 stream runs, and an unanswered request falls back to the panda piggyback (CanfdBlinkerKickMode).
@@ -67,6 +68,7 @@ APRK_QUIET_NANOS = 100_000_000
 # SPAS2 frame of any session, so a restart never extends a run past 0.5 s.
 SPAS2_BURST_ON = {3: int(0.35 / DT_CTRL), 4: int(0.45 / DT_CTRL)}
 SPAS2_BURST_OFF = int(0.1 / DT_CTRL)
+APRK_NO_REPLY_CACHE_NANOS = 60_000_000_000
 CANFD_JERK_ERROR_DELAY = 0.5
 CANFD_JERK_ERROR_FILTER_TIME = 0.4
 CANFD_JERK_ERROR_DEADBAND = 0.25
@@ -207,6 +209,7 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
+    self.runtime_timing = PhaseTiming()
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.angle_limit_counter = 0
 
@@ -236,6 +239,7 @@ class CarController(CarControllerBase):
     self.aprk_spas2_only = 0  # the value the running APRK session started with
     self.spas2_sent = -SPAS2_BURST_OFF - 1  # last frame any SPAS2 went out; a 3/4 session starts its off-gap after it
     self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked, self.aprk_buses = APRK_IDLE, 0, 0, False, ()
+    self.aprk_no_reply_at = 0
     self.kick_direction = 0  # Fresh common-policy request, supplied by card.
     self.kick_request_id = self.aprk_request_id = None
     self.blinker_side = 0
@@ -292,13 +296,20 @@ class CarController(CarControllerBase):
             CS.out.gearShifter == structs.CarState.GearShifter.drive and not opposite)
     spas2_only = self.spas2_only
     if self.kick_request_id != self.aprk_request_id:
-      # A fresh policy request gets one handshake, including after an earlier
-      # failed request. A continuing request never repeatedly retries the ECU.
+      # A fresh policy request restarts admission, including after a failed
+      # request. A continuing request never repeatedly retries the ECU.
       ret += [CanData(APRK_ADDR, APRK_DEFAULT_SESSION, bus) for bus in self.aprk_buses]
       self.aprk_state, self.aprk_buses = APRK_IDLE, ()
       self.aprk_request_id = self.kick_request_id
     self.blinker_side = direction if want else 0
     now, stock, ack = getattr(CS, "can_nanos", 0), getattr(CS, "aprk_stock_nanos", 0), getattr(CS, "aprk_ack_nanos", 0)
+    # Repeated unanswered probes add 400 ms to every lamp. Remember only a
+    # recent failed probe while the verified stock stream and output owner stay
+    # healthy. Mode 0, a late reply or loss of continuity requires a new probe.
+    if (self.blinker_kick_mode == 0 or not self.blinker_control or not self.kick_output_ready or
+        not 0 <= now-stock < APRK_QUIET_NANOS or ack > self.aprk_no_reply_at or
+        not 0 <= now-self.aprk_no_reply_at < APRK_NO_REPLY_CACHE_NANOS):
+      self.aprk_no_reply_at = 0
 
     def give_back():
       restore = [CanData(APRK_ADDR, APRK_DEFAULT_SESSION, bus) for bus in self.aprk_buses]
@@ -323,12 +334,19 @@ class CarController(CarControllerBase):
       self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, start, now, False
       self.aprk_spas2_only = spas2_only
     elif self.aprk_state == APRK_IDLE:
-      self.aprk_buses = (self.CAN.ECAN, self.CAN.ACAN)
-      self.aprk_spas2_only = spas2_only
-      ret += [CanData(APRK_ADDR, APRK_EXT_SESSION, bus) for bus in self.aprk_buses]
-      self.aprk_state, self.aprk_frame, self.aprk_nanos = APRK_ASK, self.frame, now
+      if self.aprk_no_reply_at:
+        # Use the existing panda stock-following path without another UDS
+        # session. Fresh policy admission and all cancellation guards remain.
+        self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, self.frame, now, False
+        self.aprk_spas2_only = spas2_only
+      else:
+        self.aprk_buses = (self.CAN.ECAN, self.CAN.ACAN)
+        self.aprk_spas2_only = spas2_only
+        ret += [CanData(APRK_ADDR, APRK_EXT_SESSION, bus) for bus in self.aprk_buses]
+        self.aprk_state, self.aprk_frame, self.aprk_nanos = APRK_ASK, self.frame, now
     elif self.aprk_state == APRK_ASK:
       if ack >= self.aprk_nanos and ack > 0:
+        self.aprk_no_reply_at = 0
         ret += [CanData(APRK_ADDR, APRK_COM_DISABLE, bus) for bus in self.aprk_buses]
         self.aprk_state, self.aprk_frame = APRK_WAIT_QUIET, self.frame
       elif self.frame - self.aprk_frame >= APRK_REPLY_FRAMES:
@@ -338,6 +356,8 @@ class CarController(CarControllerBase):
         # each of our SPAS frames and sends it right behind the stock one (hyundai_canfd_rx_tx_hook), so the same id
         # never starts twice at once - 10-30..11-02 that collision made error frames in 78/111 kicks and bus-off in 33.
         self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, self.frame, now, False
+        if 0 <= now-stock < APRK_QUIET_NANOS:
+          self.aprk_no_reply_at = now
     elif self.aprk_state == APRK_WAIT_QUIET:
       if self.frame - self.aprk_frame >= APRK_QUIET_NANOS // 10_000_000 and now - stock >= APRK_QUIET_NANOS:
         self.aprk_state, self.aprk_frame, self.aprk_nanos, self.aprk_acked = APRK_ACTIVE, self.frame, now, True
@@ -360,6 +380,7 @@ class CarController(CarControllerBase):
     return ret
 
   def update(self, CC, CS, now_nanos):
+    self.runtime_timing.reset()
 
     if not self.steering_template_ready and self.CP.flags & HyundaiFlags.CANFD and self.CP.flags & HyundaiFlags.CAMERA_SCC:
       template = CS.lfa_alt if self.CP.flags & HyundaiFlags.ANGLE_CONTROL else CS.lfa
@@ -372,6 +393,7 @@ class CarController(CarControllerBase):
         CC.latActive = False
         CC = CC.as_reader()
 
+    self.runtime_timing.mark('hyundai_template')
     if self.frame % 50 == 0:
       params = Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
@@ -420,6 +442,7 @@ class CarController(CarControllerBase):
       self.camera_scc_params = params.get_int("HyundaiCameraSCC")
       self.enable_corner_radar = params.get_int("EnableCornerRadar")
       self.paddle_mode = params.get_int("PaddleMode")
+    self.runtime_timing.mark('hyundai_params')
 
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -613,6 +636,7 @@ class CarController(CarControllerBase):
 
     self.apply_torque_last = apply_torque
 
+    self.runtime_timing.mark('hyundai_steering')
     # accel + longitudinal
     accel = clip_float(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)
     stopping = actuators.longControlState == LongCtrlState.stopping
@@ -647,6 +671,7 @@ class CarController(CarControllerBase):
 
 
 
+    self.runtime_timing.mark('hyundai_hud')
     can_sends = []
 
     # *** common hyundai stuff ***
@@ -695,23 +720,25 @@ class CarController(CarControllerBase):
       # blinkers
       if hda2 and self.CP.flags & HyundaiFlags.ENABLE_BLINKERS:
         can_sends.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, self.frame, CC.leftBlinker, CC.rightBlinker))
-      # carrot-wip's own SPAS path (CanfdBlinkerControl -> CANFD_SPAS_BLINKERS, card.py) owns APRK/SPAS when it is on;
-      # aprk_state != idle: a kick that was just switched off still restores the ECU's default session
-      elif not self.CP.flags & HyundaiFlags.CANFD_SPAS_BLINKERS and (self.blinker_control or self.aprk_state):
+      # Reject cached CarParams containing the retired host-SPAS flag;
+      # A switched-off kick still restores its session and invalidates idle probe memory.
+      elif not self.CP.flags & HyundaiFlags.CANFD_SPAS_BLINKERS and (self.blinker_control or self.aprk_state or self.aprk_no_reply_at):
         can_sends.extend(self.aprk_blinkers(CS))
 
       if self.camera_scc_params in [2, 3]:
         self.canfd_toggle_adas(CC, CS)
+      self.runtime_timing.mark('hyundai_canfd_lateral')
       if self.CP.openpilotLongitudinalControl:
         hud_lateral = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
         self.hyundai_jerk.check_carrot_cruise(CC, CS, hud_control, stopping, accel, actuators.aTarget)
+        self.runtime_timing.mark('hyundai_jerk')
 
         if True: #not camera_scc:
           can_sends.extend(hyundaicanfd.create_ccnc_messages(
             self.CP, self.packer, self.CAN, self.frame, CC, CS, hud_control, apply_angle,
             left_lane_warning, right_lane_warning, self.enable_corner_radar, stopping,
-            self.canfd_debug, self.paddle_mode, hud_lateral=hud_lateral,
+            self.canfd_debug, self.paddle_mode, hud_lateral=hud_lateral, now_nanos=now_nanos,
           ))
           if hda2:
             can_sends.extend(hyundaicanfd.create_adrv_messages(self.CP, self.packer, self.CAN, self.frame))
@@ -807,6 +834,7 @@ class CarController(CarControllerBase):
       if pedal_message is not None:
         can_sends.append(pedal_message)
 
+    self.runtime_timing.mark('hyundai_can_remaining')
     new_actuators = actuators.as_builder()
     new_actuators.torque = apply_torque / self.params.STEER_MAX
     # torqueOutputCan reflects the steering authority value actually sent over CAN.
@@ -818,6 +846,7 @@ class CarController(CarControllerBase):
     new_actuators.stopObjectActive = bool(self.canfd_stopping is not None and self.canfd_stopping.stop_object_active)
 
     self.frame += 1
+    self.runtime_timing.mark('hyundai_output')
     return new_actuators, can_sends
 
 
