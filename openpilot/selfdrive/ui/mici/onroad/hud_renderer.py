@@ -207,7 +207,7 @@ class HudRenderer(Widget):
     self._txt_wheel: rl.Texture = gui_app.texture('icons_mici/carrot_wheel.png', 50, 50) # 당근 휠
     self._txt_wheel_critical: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_critical.png', 50, 50) # 당근 휠 위험
     self._txt_wheel_lane: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_lane.png', 100, 50) # 당근 레인모드
-    self._txt_wheel_cap: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_cap.png', 50, 50) # 당근 휠 ���앙 당근맨
+    self._txt_wheel_cap: rl.Texture = gui_app.texture('icons_mici/carrot_wheel_cap.png', 50, 50) # 당근 휠 중앙 당근맨
 
     self._txt_exclamation_point: rl.Texture = gui_app.texture('icons_mici/exclamation_point.png', 44, 44)
 
@@ -320,17 +320,16 @@ class HudRenderer(Widget):
 
     self._draw_steering_wheel(rect)
 
-    badge = self._draw_egpu_badge(rect)
-    self._draw_temp_boxes(rect, badge)
+    self._draw_egpu_badge(rect)
 
 
-  def _draw_egpu_badge(self, rect: rl.Rectangle):
+  def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
     # Keep runtime state visible while the shared USB hub re-enumerates; a
     # transient missing sysfs sample must not hide loading or failure details.
     if not (getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
             ui_state.usbgpu_present or ui_state.usbgpu_active or
             ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed):
-      return None
+      return
 
     state = usbgpu_badge_state(ui_state.usbgpu_compiled, ui_state.usbgpu_loading,
                                ui_state.usbgpu_active, ui_state.usbgpu_startup_failed,
@@ -372,70 +371,6 @@ class HudRenderer(Widget):
       0,
       color,
     )
-    return badge
-
-  def _draw_temp_boxes(self, rect: rl.Rectangle, badge) -> None:
-    # Comma (C) and Jetson (J) temperatures under the jetSON badge.
-    # Photo reference: green boxes "C 59.4°C" / "J 39.8°C" side by side.
-    # C comes from deviceState.cpuTempC; J comes from ui_state.jetlink_temp_c
-    # (jetlink diagnostics temp_c, None when the Jetson is off or stale).
-    # Overheat policy mirrors the existing Comma CPU rule: red at 80°C and up.
-    # A missing reading shows "--°C" in grey instead of a stale value.
-    cpu_temp = self._get_cpu_temp_c()
-    jet_temp = getattr(ui_state, 'jetlink_temp_c', None)
-
-    font_size = 18
-    pad_x, pad_y = 10, 5
-    gap = 6
-
-    def box_spec(label: str, temp):
-      text = f"{label} {temp:.1f}°C" if temp is not None else f"{label} --°C"
-      if temp is None:
-        color = rl.Color(150, 150, 150, 230)
-      elif temp >= 80.0:
-        color = rl.Color(255, 0, 0, 230)
-      else:
-        color = rl.Color(0, 255, 0, 230)
-      font = gui_app.font(FontWeight.DISPLAY) if not text.isascii() else self._font_semi_bold
-      size = measure_text_cached(font, text, font_size)
-      return text, font, size, color
-
-    c_text, c_font, c_size, c_color = box_spec("C", cpu_temp)
-    j_text, j_font, j_size, j_color = box_spec("J", jet_temp)
-
-    box_h = max(c_size.y, j_size.y) + pad_y * 2
-    c_w = c_size.x + pad_x * 2
-    j_w = j_size.x + pad_x * 2
-
-    if badge is not None:
-      # Right-align to the screen's right edge (same 24px margin as the
-      # badge: badge.x + badge.width == rect.x + rect.width - 24), so the
-      # J box is never clipped on the right. At font 18 the two boxes are
-      # narrow enough that right-aligning still clears the date text
-      # ("12-10(목)") drawn to the left.
-      total_w = c_w + gap + j_w
-      x = badge.x + badge.width - total_w
-      top = badge.y + badge.height + 8
-    else:
-      right = rect.x + rect.width - 24
-      top = rect.y + 12
-      x = right - (c_w + gap + j_w)
-    for text, font, size, color, w in (
-      (c_text, c_font, c_size, c_color, c_w),
-      (j_text, j_font, j_size, j_color, j_w),
-    ):
-      box = rl.Rectangle(x, top, w, box_h)
-      rl.draw_rectangle_rounded(box, 0.35, 8, rl.Color(0, 0, 0, 150))
-      rl.draw_rectangle_rounded_lines_ex(box, 0.35, 8, 2, color)
-      rl.draw_text_ex(
-        font,
-        text,
-        rl.Vector2(box.x + pad_x, box.y + pad_y),
-        font_size,
-        0,
-        color,
-      )
-      x += w + gap
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:
@@ -556,21 +491,6 @@ class HudRenderer(Widget):
       lane_pos_x = pos_x - self._txt_wheel_lane.width / 2
       lane_pos_y = pos_y - self._txt_wheel_lane.height / 2 - LANE_TOP_OFFSET
       rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, 1.0, wheel_color)
-
-
-  def _get_cpu_temp_c(self):
-    try:
-      ds = ui_state.sm['deviceState']
-      cpu_temps = getattr(ds, 'cpuTempC', None)
-
-      if cpu_temps is not None and len(cpu_temps) > 0:
-        valid_temps = [float(t) for t in cpu_temps]
-        if len(valid_temps) > 0:
-          return sum(valid_temps) / float(len(valid_temps))
-    except Exception:
-      pass
-
-    return None
 
 
   def _get_cpu_temp_text(self) -> str:

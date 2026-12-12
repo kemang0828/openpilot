@@ -27,13 +27,7 @@ def compatible(fingerprint, bus):
 def kick_compatible(fingerprint, bus, camera_scc):
   # Panda's Kick output uses ECAN0/ACAN1 on the camera-SCC harness.
   # An independent, recognized lever input is required for driver priority.
-  # Fork-only relaxation (Sorento MQ4 HEV): this car broadcasts SPAS1 (0x165)
-  # but never SPAS2 (0x16A) while parked/in R, so requiring the full stock
-  # SPAS contract would keep Kick off forever. SPAS1 + stalk is enough to
-  # admit Kick here; the controller sends SPAS2 itself (dev-branch behaviour).
-  # Do not upstream: the stock contract is the safety gate upstream relies on.
-  return bool(camera_scc and bus % 4 == 0 and
-              fingerprint.get(bus, {}).get(0x165) == 24 and
+  return bool(camera_scc and bus % 4 == 0 and compatible(fingerprint, bus) and
               stalk_address(fingerprint, bus) is not None)
 
 
@@ -75,13 +69,4 @@ class StockMonitor:
       self.stock_direction = data[16] >> 5
 
   def stock_ready(self, now):
-    # Fork-only relaxation (Sorento MQ4 HEV): SPAS2 (0x16A) is never broadcast
-    # by this car, so a stock SPAS2 that was never seen must not block admission.
-    # SPAS1 still needs ten advancing CRC-valid frames; a SPAS2 that HAS been
-    # seen is still required fresh, so a live stock stream keeps its gate.
-    def _ready(address):
-      s = self.stock[address]
-      if s.stamp == -math.inf:
-        return True  # never observed: no stock stream to conflict with
-      return s.consecutive >= 10 and 0 <= now - s.stamp < .1
-    return all(_ready(a) for a in SPAS)
+    return all(s.consecutive >= 10 and 0 <= now-s.stamp < .1 for s in self.stock.values())
