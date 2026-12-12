@@ -1,3 +1,4 @@
+from openpilot.common.runtime_diagnostics import PhaseTiming
 import sys
 from types import SimpleNamespace as NS
 
@@ -5,6 +6,7 @@ import pytest
 
 from openpilot.selfdrive.car import hyundai_kick as kick
 from opendbc.car.hyundai.spas import SPAS
+from opendbc.car.hyundai.stalk_trial import crc
 from tools.jetlink.blink_owner import Owner, GRACE, external_output_allowed  # noqa: TID251
 
 
@@ -159,11 +161,13 @@ def test_output_toggle_closes_worker_without_replaying_old_request(source_output
 @pytest.mark.parametrize('legacy_mode', [0, 1, 2, 3, 4])
 def test_common_detector_settings_match_external_output(mode, selected, legacy_mode):
   import ast
+  from openpilot.common.tbt_signal import bluetooth_lane_direction
   from pathlib import Path
   path = Path(__file__).parents[2] / 'controls/lib/desire_helper.py'
   method = next(node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
                 if isinstance(node, ast.FunctionDef) and node.name == '_update_params_periodic')
-  scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6)}
+  scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
+           'lane_request':kick.lane_request, 'bluetooth_lane_direction':bluetooth_lane_direction, 'BLINKER_NONE':0}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
@@ -241,11 +245,69 @@ def test_journal_failure_blocks_lamp(output, monkeypatch):
   assert gate.isolate([(0x16A, data, 0)], NS(meta=NS(indicatorIsolationMask=1)), 10.) == []
 
 
+@pytest.mark.parametrize('handover', [False, True])
+def test_admitted_tbt_keeps_mask_with_short_permission_and_cancels_tail(source_output, monkeypatch, tmp_path, handover):
+  from openpilot.common.tbt_signal import lane_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = True
+  hold_record(record, 10., direction='right')
+  record['tbt_lane_request'] = 'hold-1'
+  assert gate.request(cs, 10., True, True) == 4
+  frames = submitted(4)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  assert gate.isolate(frames, model, 10.01) == []  # still waits for model acknowledgement
+  path = tmp_path/'boundary-indicator.json'
+  journal = kick.read_json(path, {})
+  assert journal['mask'] == 2 and lane_request(journal, 10.02) == 'hold-1'
+  model.meta.indicatorIsolationMask = 2
+  assert gate.isolate(frames, model, 10.05) == frames
+  hold_record(record, 10.15, direction='right', started=10.)
+  assert gate.request(cs, 10.15, True, True) == 4
+  assert gate.isolate(frames, model, 10.15) == frames
+  assert lane_request(kick.read_json(path, {}), 10.16) == 'hold-1'
+  record.update(stamp=10.2, tbt_lane_request=None)
+  if not handover: record['hold'] = None
+  assert gate.request(cs, 10.2, True, True) == (4 if handover else 0)
+  journal = kick.read_json(path, {})
+  assert journal['mask'] == 2 and lane_request(journal, 10.2) is None
+
+
+@pytest.mark.parametrize('fault', ['missing', 'wrong_id', 'observation', 'old', 'other_mask', 'no_owner', 'left'])
+def test_tbt_permission_cannot_promote_other_lamps(source_output, monkeypatch, tmp_path, fault):
+  from openpilot.common.tbt_signal import lane_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = fault != 'no_owner'
+  side = 3 if fault == 'left' else 4
+  hold_record(record, 10., direction='left' if fault == 'left' else 'right')
+  if fault != 'missing': record['tbt_lane_request'] = 'other' if fault == 'wrong_id' else 'hold-1'
+  if fault == 'observation': record['hold']['source'] = 'observation'
+  gate.request(cs, 10., True, True)
+  if fault == 'old': record['stamp'] = 9.
+  model = NS(meta=NS(indicatorIsolationMask=2 if fault == 'other_mask' else 0))
+  gate.isolate(submitted(side), model, 10.01)
+  assert lane_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.02) is None
+
+
+@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask'])
+def test_native_tbt_permission_is_bounded(fault):
+  from openpilot.common.tbt_signal import lane_request
+  journal = dict(time=10., direction=2, mask=2, tbt_lane_request='request')
+  if fault == 'expired': journal['time'] = 9.79
+  if fault == 'future': journal['time'] = 10.1
+  if fault == 'zero': journal['time'] = 0.
+  if fault == 'missing_id': journal.pop('tbt_lane_request')
+  if fault == 'wrong_direction': journal['direction'] = 1
+  if fault == 'wrong_mask': journal['mask'] = 1
+  assert lane_request(journal, 10.) is None
+
+
 def lever_frame(direction, stamp=10., bus=0):
   data = bytearray.fromhex('8f30300000000000')
   data[3] = 0x40 if direction & 1 else 0
   data[4] = 1 if direction & 2 else 0
-  data[0] = kick.crc(data[1:])
+  data[0] = crc(data[1:])
   return (int(stamp * 1e9), [(0x3C1, bytes(data), bus)])
 
 
@@ -379,6 +441,7 @@ def test_verified_driver_is_recognized_while_native_lamp_mask_is_active(output, 
   observer = BoundaryIndicator()
   observer.own(10., direction)
   helper = NS(boundary_indicator=observer, kick_supported=True, tesla_auto_signals=False,
+              tbt_lane_signal=False, bluetooth_lane_signal=0,
               _driver_signal_counts=None, _manual_signal_direction=0, _manual_signal_grace=0.,
               driver_blinker_state=0, laneChangeNeedTorque=0, stalk_counts=None)
   gate, _ = output
@@ -429,11 +492,16 @@ def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path,
 
 
 @pytest.mark.parametrize('blocked', [None, 'stale_model', 'stale_control', 'invalid_can', 'dashcam', 'off', 'no_isolation', 'driver'])
-def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
+@pytest.mark.parametrize('delay_phase', ['none', 'owner', 'request', 'controller', 'isolate'])
+def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked, delay_phase):
   import ast
   from pathlib import Path
   from openpilot.cereal import car, log
   from openpilot.selfdrive.pandad import can_list_to_can_capnp
+  from openpilot.common import runtime_diagnostics
+
+  elapsed = [0, 0]
+  monkeypatch.setattr(runtime_diagnostics, 'time', NS(monotonic_ns=lambda: elapsed[0], thread_time_ns=lambda: elapsed[1]))
 
   gate, values = output
   record = {}
@@ -446,7 +514,7 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
   path = Path(__file__).parents[1] / 'card.py'
   method = next(n for n in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
                 if isinstance(n, ast.FunctionDef) and n.name == 'controls_update')
-  ns = {'car':car, 'REPLAY':False, 'can_list_to_can_capnp':can_list_to_can_capnp,
+  ns = {'PhaseTiming': PhaseTiming, 'car':car, 'REPLAY':False, 'can_list_to_can_capnp':can_list_to_can_capnp,
         'time':NS(monotonic=lambda:10., monotonic_ns=lambda:10_000_000_000)}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
   model = log.ModelDataV2.new_message()
@@ -467,7 +535,7 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
     return car.CarControl.Actuators.new_message().as_reader(), frames
   stages = ('apply', 'sendcan', 'total')
   sent = []
-  card = NS(kick_output=gate, spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True,
+  card = NS(apply_timing=PhaseTiming(), apply_detail={}, kick_output=gate, spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True,
             params=gate.params, sm=sm, CI=NS(CC=controller, apply=apply), tesla_signals=NS(configured=False),
             lateral_startup=NS(update=lambda *args:True), pm=NS(send=lambda *args:sent.append(args)),
             card_diag_recv_ns=10_000_000_000, card_diag_stage_names=stages,
@@ -479,9 +547,25 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
   if blocked == 'driver':
     gate.update(True, 10.)
     gate.observe_driver([lever_frame(0, 9.99), lever_frame(1, 10.)], cs, 10.)
+  if delay_phase != 'none':
+    if delay_phase == 'owner':
+      gate.next_update = 0.  # Include the owner renewal even after the driver setup call.
+    obj, method, metric = {'owner': (gate.owner, 'acquire', 'kick_owner'),
+                           'request': (gate, 'request', 'apply_kick_request'),
+                           'controller': (card.CI, 'apply', 'apply_ci'),
+                           'isolate': (gate, 'isolate', 'apply_isolate')}[delay_phase]
+    original = getattr(obj, method)
+    def delayed(*args, **kwargs):
+      elapsed[0] += 100_000_000
+      elapsed[1] += 2_000_000
+      return original(*args, **kwargs)
+    monkeypatch.setattr(obj, method, delayed)
   ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
   with log.Event.from_bytes(sent[-1][1]) as event:
     assert len(event.sendcan) == int(blocked is None)
+  if delay_phase != 'none':
+    assert card.apply_detail[f'{metric}_ms'] == 100.
+    assert card.apply_detail[f'{metric}_cpu_ms'] == 2.
 
 
 def prime_contract(gate, now=10., fault=None):
