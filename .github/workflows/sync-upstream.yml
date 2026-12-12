@@ -19,5 +19,16 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/ajouatom/openpilot.git
           git fetch upstream carrot-wip
-          git merge --ff-only upstream/carrot-wip || git merge upstream/carrot-wip
+          if git merge-base --is-ancestor upstream/carrot-wip HEAD; then
+            echo "Already up to date with upstream."
+            exit 0
+          fi
+          git merge --no-commit --no-ff upstream/carrot-wip
+          # Keep this fork's workflow files. The default Actions token is not
+          # allowed to push commits that create or update workflow files, so
+          # upstream workflow changes are intentionally not taken.
+          rm -rf .github/workflows
+          git checkout HEAD -- .github/workflows
+          git add -A
+          git commit -m "Sync upstream carrot-wip"
           git push origin carrot-wip
