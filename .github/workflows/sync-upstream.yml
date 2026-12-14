@@ -23,12 +23,19 @@ jobs:
             echo "Already up to date with upstream."
             exit 0
           fi
-          git merge --no-commit --no-ff upstream/carrot-wip
+          git merge --no-commit --no-ff upstream/carrot-wip || true
           # Keep this fork's workflow files. The default Actions token is not
           # allowed to push commits that create or update workflow files, so
           # upstream workflow changes are intentionally not taken.
           rm -rf .github/workflows
           git checkout HEAD -- .github/workflows
+          git add -A .github/workflows
+          unmerged=$(git diff --name-only --diff-filter=U)
+          if [ -n "$unmerged" ]; then
+            echo "Unresolved conflicts outside workflow files:"
+            echo "$unmerged"
+            exit 1
+          fi
           git add -A
           git commit -m "Sync upstream carrot-wip"
           git push origin carrot-wip
