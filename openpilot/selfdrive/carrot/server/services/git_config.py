@@ -92,7 +92,7 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
       messages.append(f"Enabled remote branch tracking for {selected_remote}.")
 
     fetch_refs = [f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"] if target else []
-    output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
+    output = git("fetch", "--prune", "--no-tags", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=600.0)
     if output:
       messages.append(output)
     if target:
