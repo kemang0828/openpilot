@@ -124,6 +124,7 @@ class UIState:
     self.usbgpu_active: bool = False
     self.usbgpu_startup_failed: bool = False
     self.jetlink_badge = None
+    self.jetlink_temp_c = None
 
     self.update_params()
 
@@ -248,8 +249,10 @@ class UIState:
     self.usbgpu_active = self.params.get_bool("UsbGpuActive")
     self.usbgpu_startup_failed = self.params.get_bool("UsbGpuStartupFailed")
     self.usbgpu_recovery_badge = recovery_badge(read_egpu_recovery())
-    from openpilot.common.jetlink_status import badge
+    from openpilot.common.jetlink_status import badge, diagnostics
     self.jetlink_badge = badge()
+    diag = diagnostics()
+    self.jetlink_temp_c = diag.get('temp_c') if diag else None
 
     self._param_update_time = time.monotonic()
 
