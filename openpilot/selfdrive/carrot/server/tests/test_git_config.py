@@ -317,7 +317,7 @@ def test_web_reset_repairs_migration_before_requested_reset(web_dispatcher, api,
 
   assert result["ok"], result
   assert git(device, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/carrot-wip"
-  fetch = ["git", "fetch", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip"]
+  fetch = ["git", "fetch", "--prune", "--no-tags", "--no-recurse-submodules", "origin", "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip"]
   assert commands.index(fetch) < commands.index(["git", "reset", f"--{mode}", "HEAD"])
   assert (device / "version.txt").read_text() == ("old\n" if mode == "hard" else "user change\n")
 
