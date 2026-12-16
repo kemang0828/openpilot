@@ -104,7 +104,7 @@ from cluster_scene import (
     cluster_scene_state_key,
 )
 from cluster_system_monitor import SystemStats, SystemStatsSampler
-from cluster_vehicle_models import ego_model_name
+from cluster_vehicle_models import ego_model_name, ego_model_scale
 from cluster_utils import blink_visible, clamp
 
 
@@ -1957,16 +1957,13 @@ class ClusterUiRenderer:
         self._park_model_key = None
         target = image = texture = None
         try:
-            from cluster_scene import EV6_EGO_HEIGHT_M, EV6_EGO_LENGTH_M, EV6_EGO_WIDTH_M
-
             camera = rl.Camera3D(rl.Vector3(-6.5, 7.5, 4.0), rl.Vector3(0.0, 0.0, 0.75),
                                  rl.Vector3(0.0, 0.0, 1.0), 32.0, rl.CameraProjection.CAMERA_PERSPECTIVE)
             view = rl.ffi.new("float[]", [camera.position.x, camera.position.y, camera.position.z])
             for shader, loc in self._vehicle_shaders:
                 if loc >= 0:
                     rl.set_shader_value(shader, loc, view, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC3)
-            scale = ((EV6_EGO_WIDTH_M, EV6_EGO_LENGTH_M, EV6_EGO_HEIGHT_M) if key == "ev6"
-                     else (1.82, 4.35, 1.35))
+            scale = ego_model_scale(key)
             target = rl.load_render_texture(800, 480)
             rl.begin_texture_mode(target)
             try:
@@ -2274,12 +2271,10 @@ class ClusterUiRenderer:
         return camera
 
     def _ev6_draw_reverse_car_model(self, state: ClusterUiState) -> None:
-        from cluster_scene import EV6_EGO_HEIGHT_M, EV6_EGO_LENGTH_M, EV6_EGO_WIDTH_M
-
         model, key = self._ego_model(ego_model_name(state.car_fingerprint))
         if model is None:
             return
-        scale = ((EV6_EGO_WIDTH_M, EV6_EGO_LENGTH_M, EV6_EGO_HEIGHT_M) if key == "ev6" else (1.82, 4.35, 1.35))
+        scale = ego_model_scale(key)
         rl.rl_disable_backface_culling()
         try:
             rl.draw_model_ex(model, rl.Vector3(0.0, 0.0, 0.035), rl.Vector3(0.0, 0.0, 1.0), 0.0,
@@ -4692,7 +4687,15 @@ class ClusterUiRenderer:
             rl.rl_disable_backface_culling()
             alpha = int(92 + 163 * clamp(vehicle.confidence, 0.0, 1.0))
             model = self._vehicle_model
-            if not clean_ui_enabled():
+            if is_ego and vehicle.model_name != "cybertruck":
+                # Driving-screen ego follows the fingerprint model (e.g.
+                # white Sorento MQ4); other vehicles stay Cybertruck.
+                self._load_park_vehicle_models()
+                ego_model, _ = self._ego_model(vehicle.model_name)
+                if ego_model is not None:
+                    model = ego_model
+                tint = rl_color(WHITE, alpha)
+            elif not clean_ui_enabled():
                 tint = rl_color(vehicle.body_color) if vehicle.source == "radarPoint" else rl_color(WHITE, alpha)
             elif vehicle.source == "radarPoint":
                 tint = rl_color(vehicle.body_color)

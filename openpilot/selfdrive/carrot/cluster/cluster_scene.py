@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from statistics import median
 
-from cluster_vehicle_models import ego_model_name
+from cluster_vehicle_models import ego_model_name, ego_model_scale
 
 from cluster_config import (
     AMBER,
@@ -3809,10 +3809,19 @@ def build_cluster_scene(
         camera_active,
         target_offset,
     )
-    if clean_ui_enabled():
-        model_name = ego_model_name(state.car_fingerprint)
-        if model_name == "ev6":
-            ego_vehicle = ev6_ego_vehicle_box(ego_vehicle)
+    # Ego model follows the car fingerprint on the driving screen too
+    # (Sorento MQ4 instead of the default Cybertruck); lead/other
+    # vehicles keep their existing models.
+    model_name = ego_model_name(state.car_fingerprint)
+    if model_name == "sorento":
+        width_m, length_m, height_m = ego_model_scale(model_name)
+        back = (length_m - ego_vehicle.length_m) * 0.5
+        center = Vec3(ego_vehicle.center.x - ego_vehicle.forward_x * back,
+                      ego_vehicle.center.y - ego_vehicle.forward_y * back,
+                      ego_vehicle.center.z + (height_m - ego_vehicle.height_m) * 0.5)
+        ego_vehicle = replace(ego_vehicle, center=center, width_m=width_m,
+                              length_m=length_m, height_m=height_m)
+    if model_name == "sorento":
         ego_vehicle = replace(ego_vehicle, model_name=model_name)
     show_ego_vehicle = not cluster_camera_view_is_road_camera(state.camera_view_mode)
     merged_radar_labels = frozenset[str]()
