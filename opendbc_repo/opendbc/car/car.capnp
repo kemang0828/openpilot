@@ -328,6 +328,8 @@ struct CarState {
   stockFcaFaultConfirmed @145 :Bool; # persistent FCA failure or explicit AEB failure
   stockSccLeadUnavailable @146 :Bool; # sustained or repeated loss of SCC11 data
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
+  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
+  parallaxAutoState @149 :UInt8; # 0 other modes, 1 section request, 2 off, 6 ready. Does not engage cruise.
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
@@ -554,6 +556,7 @@ struct CarControl {
     jerk @9: Float32;  # m/s^3
     aTarget @10: Float32;  # m/s^2
     stopObjectActive @11 :Bool; # synthetic signal-stop object included in the generated SCC packet
+    parallaxActive @12 :Bool; # this command already used the Carrot Cruise policy
 
     enum LongControlState @0xe40f3a917d908282{
       off @0;
