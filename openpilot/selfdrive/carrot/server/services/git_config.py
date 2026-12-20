@@ -93,7 +93,7 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
       messages.append(f"Enabled remote branch tracking for {selected_remote}.")
 
     fetch_refs = [f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"] if target else []
-    output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
+    output = git("fetch", "--prune", "--no-tags", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=600.0)
     if output:
       messages.append(output)
     if target:
@@ -228,7 +228,7 @@ def fetch_branch_commands(repo_dir: str, remote: str, name: str, *, refresh: boo
   # A depth-1 fetch marks its tip shallow even when the commit is already complete here, cutting that history.
   present = not _git(repo_dir, "cat-file", "--batch-check", stdin=f"{sha}\n").endswith(" missing")
   # shortcut: a depth-1 tip that a tracked branch later fast-forwards onto stays shallow and blocks --ff-only until a repo reset; upgrade if seen.
-  yield ["git", "fetch", *([] if present else ["--depth=1"]), remote, f"+{local}:{tracking}"]
+  yield ["git", "fetch", "--no-tags", *([] if present else ["--depth=1"]), remote, f"+{local}:{tracking}"]
 
 
 def main() -> int:
