@@ -231,8 +231,8 @@ class UIState:
     self.show_brightness_ratio: float = self.params.get_int("ShowCustomBrightness") / 100.0
     # 모찌 화면보호기 (기기 주행 화면 대체, 외부 HUD는 건드리지 않음).
     self.onroad_mochi = self.params.get_int("OnroadMochiMode") == 1
-    # 화면보호기 얼굴 선택 (0: 모찌, 1: 로봇).
-    self.onroad_face_mode = min(max(self.params.get_int("OnroadFaceMode"), 0), 1)
+    # 화면보호기 얼굴 선택 (0: 모찌, 1: 로봇, 2: 숲 그림).
+    self.onroad_face_mode = min(max(self.params.get_int("OnroadFaceMode"), 0), 2)
     self.show_model_view = self.params.get_int("ShowModelView")
     self.share_data = self.params.get_bool("ShareData")
     self.show_camera_with_cluster = self.params.get_int("ShowCameraWithCluster") == 1

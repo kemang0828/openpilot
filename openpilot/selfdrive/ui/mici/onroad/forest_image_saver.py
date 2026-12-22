@@ -1,0 +1,304 @@
+"""토토로풍 화면보호기 — 그림 파일 방식 (개인 포크 전용, OnroadFaceMode=2).
+
+장면별 일러스트 JPG를 gui_app.texture로 불러 표시하고,
+깜빡이는 우산 기울기+방향으로 흐르는 네온 가장자리로, eGPU·정지신호·네온 글자는 오버레이로 얹는다.
+통통 뛰기는 텍스처 dst 위치 흔들기로 표현한다.
+표지판은 평상시 장면에서 연한 파랑이고, 오토홀드 그림에서만
+왼쪽 기둥 위 둥근 빨간 표지판 안에 버스 그림과 작은 AUTO HOLD 글자가 들어간다.
+표정 판정·터치 복귀·자동시작은 MochiSaver를 상속해 재사용한다.
+"""
+import base64
+import math
+from pathlib import Path
+
+import pyray as rl
+
+from openpilot.selfdrive.ui.mici.onroad.mochi_saver import MochiSaver
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+
+# 그림은 GitHub 텍스트 푸시 제약 때문에 base64(.jpg.b64)로 두고,
+# 처음 쓸 때 /tmp에 풀어 gui_app.texture로 불러온다.
+_ASSET_DIR = Path(__file__).resolve().parents[3] / "assets" / "forest"
+_CACHE_DIR = Path("/tmp/forest-saver-assets")
+
+SCENE_FILES = {
+  "driving": "forest/scene-driving.jpg",
+  "decel": "forest/scene-decel.jpg",
+  "emergency": "forest/scene-emergency.jpg",
+  "accel": "forest/scene-accel.jpg",
+  "lane_left": "forest/scene-lane-left.jpg",
+  "lane_right": "forest/scene-lane-right.jpg",
+  "blink_left": "forest/scene-blink-left.jpg",
+  "blink_right": "forest/scene-blink-right.jpg",
+  "start": "forest/scene-start.jpg",
+  "engage": "forest/scene-engage.jpg",
+  "disengage": "forest/scene-disengage.jpg",
+  "reverse": "forest/scene-reverse.jpg",
+  "traffic": "forest/scene-traffic.jpg",
+  "autohold": "forest/scene-autohold.jpg",
+  "hazard": "forest/scene-hazard.jpg",
+}
+BOUNCE_EXPRS = {"blink_left", "blink_right", "lane_left", "lane_right", "hazard"}
+ZOOM_EXPRS = {"accel", "decel", "emergency"}  # 고양이버스 정면 등장 확대
+
+
+class ForestImageSaver(MochiSaver):
+  def __init__(self):
+    super().__init__()
+    self._textures: dict[str, rl.Texture] = {}
+    self._hazard_until = 0.0  # 비상등(좌+우 동시) 래치 종료 시각
+
+  def _texture(self, expr: str, w: int, h: int) -> rl.Texture:
+    if expr not in self._textures:
+      name = SCENE_FILES.get(expr, SCENE_FILES["driving"]).split("/")[-1]
+      _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+      jpg = _CACHE_DIR / name
+      if not jpg.exists() or jpg.stat().st_size == 0:
+        jpg.write_bytes(base64.b64decode((_ASSET_DIR / (name + ".b64")).read_bytes()))
+      self._textures[expr] = gui_app.texture(str(jpg), w, h, keep_aspect_ratio=False)
+    return self._textures[expr]
+
+  def _select_expression(self, now: float) -> None:
+    # 비상등: 전용 필드가 없어 좌+우 깜빡이 동시를 1.5초 래치해 점멸 구간에도 유지
+    try:
+      cs = ui_state.sm["carState"]
+      both = bool(cs.leftBlinker) and bool(cs.rightBlinker)
+    except Exception:
+      both = False
+    if both:
+      self._hazard_until = now + 1.5
+    if now < self._hazard_until:
+      if self._expr != "hazard":
+        self._expr = "hazard"
+        self._expr_change_t = rl.get_time()
+      return
+    super()._select_expression(now)
+
+  def _draw_face(self, rect: rl.Rectangle, t: float) -> None:
+    expr = self._expr
+    tex = self._texture(expr, int(rect.width), int(rect.height))
+    bounce = abs(math.sin(t * 6.0)) * 18.0 if expr in BOUNCE_EXPRS else 0.0
+    age = t - self._expr_change_t
+    scale = 1.0
+    if expr in ZOOM_EXPRS:
+      scale = 0.82 + 0.18 * min(age / 0.6, 1.0)
+    rotation = 0.0
+    if expr in ("blink_left", "blink_right"):
+      # 우산 기울기: 화면 전체를 깜빡이 방향으로 살짝 회전 (밝을수록 더 기욺)
+      direction = -1 if expr == "blink_left" else 1
+      s = (math.sin(age * math.pi * 2 - math.pi / 2) + 1) / 2
+      a = 0.16 + 0.84 * (s ** 0.6)
+      rotation = direction * (1.2 + 2.6 * a)  # raylib 회전각: 시계 방향 양수
+      scale = max(scale, 1.06)  # 회전 시 검은 모서리 방지
+    dw, dh = rect.width * scale, rect.height * scale
+    origin = rl.Vector2(dw / 2, dh * 0.92)
+    dst = rl.Rectangle(rect.x + rect.width / 2, rect.y + rect.height * 0.92 - bounce, dw, dh)
+    src = rl.Rectangle(0, 0, float(tex.width), float(tex.height))
+    rl.draw_texture_pro(tex, src, dst, origin, rotation, rl.WHITE)
+    self._draw_overlays(rect, t, expr)
+
+  def _draw_overlays(self, rect: rl.Rectangle, t: float, expr: str) -> None:
+    if expr in ("blink_left", "blink_right"):
+      self._draw_umbrella_blinker(rect, t, -1 if expr == "blink_left" else 1)
+    if expr in ("lane_left", "lane_right"):
+      self._draw_flutter_leaves(rect, t, -1 if expr == "lane_left" else 1)
+    self._draw_egpu_badge(rect, t)
+    self._draw_traffic_badge(rect)
+    if expr == "engage":
+      self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
+    elif expr == "disengage":
+      self._draw_neon_text(rect, "AUTO STOP", (255, 70, 70), t)
+
+  def _draw_egpu_badge(self, rect: rl.Rectangle, t: float) -> None:
+    """eGPU 표시 (왼쪽 위): 활성 흰색 / 붙는 중 노랑 점멸 / 오류 빨강 / 없음 회색."""
+    if ui_state.usbgpu_startup_failed:
+      rgb, label = (255, 60, 60), "eGPU !"
+    elif ui_state.usbgpu_active:
+      rgb, label = (255, 255, 255), "eGPU"
+    elif ui_state.usbgpu_loading or ui_state.usbgpu_present:
+      blink = 0.45 + 0.55 * abs(math.sin(t * 3.0))
+      rgb, label = (255, int(210 * blink), 40), "eGPU..."
+    else:
+      rgb, label = (130, 130, 140), "eGPU -"
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    x, y = rect.x + 36 * s, rect.y + 30 * s
+    font = gui_app.font(FontWeight.BOLD)
+    size = int(54 * s)
+    tw = measure_text_cached(font, label, size).x
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, tw + 110 * s, 84 * s), 0.5, 12,
+                              rl.Color(10, 14, 24, 190))
+    rl.draw_circle(int(x + 42 * s), int(y + 42 * s), int(20 * s), rl.Color(*rgb, 255))
+    rl.draw_circle(int(x + 42 * s), int(y + 42 * s), int(30 * s), rl.Color(*rgb, 70))
+    rl.draw_text_ex(font, label, rl.Vector2(x + 78 * s, y + 12 * s), size, 0,
+                    rl.Color(*rgb, 255))
+
+  def _draw_traffic_badge(self, rect: rl.Rectangle) -> None:
+    """정지신호 인식 표시 (오른쪽 위 신호등): 빨간불 인식=빨강, 초록=초록, 그 외 흐리게."""
+    try:
+      state = int(ui_state.sm["longitudinalPlan"].trafficState)
+    except Exception:
+      state = 0
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    w, h = 92 * s, 228 * s
+    x, y = rect.x + rect.width - w - 36 * s, rect.y + 30 * s
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.28, 12, rl.Color(10, 14, 24, 200))
+    lamps = [(255, 60, 60) if state == 1 else (90, 45, 45),
+             (255, 190, 40) if state == 3 else (90, 75, 40),
+             (50, 230, 120) if state == 2 else (40, 80, 55)]
+    for i, rgb in enumerate(lamps):
+      cx, cy = x + w / 2, y + (42 + i * 72) * s
+      if (i == 0 and state == 1) or (i == 2 and state == 2) or (i == 1 and state == 3):
+        rl.draw_circle(int(cx), int(cy), int(40 * s), rl.Color(*rgb, 80))
+      rl.draw_circle(int(cx), int(cy), int(28 * s), rl.Color(*rgb, 255))
+
+  def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
+    """AUTO START/STOP 네온 글자 맥동 (아래 가운데)."""
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    pulse = 0.72 + 0.28 * math.sin(t * 5.0)
+    font = gui_app.font(FontWeight.BOLD)
+    size = int(120 * s)
+    tw = measure_text_cached(font, text, size).x
+    x = rect.x + (rect.width - tw) / 2
+    y = rect.y + rect.height - 190 * s
+    for grow, alpha in [(10, 50), (6, 90), (3, 150)]:
+      for dx, dy in [(-grow, 0), (grow, 0), (0, -grow), (0, grow)]:
+        rl.draw_text_ex(font, text, rl.Vector2(x + dx * s, y + dy * s), size, 0,
+                        rl.Color(*rgb, int(alpha * pulse)))
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0,
+                    rl.Color(255, 255, 255, int(255 * pulse)))
+
+  def _draw_umbrella_blinker(self, rect: rl.Rectangle, t: float, direction: int) -> None:
+    """깜빡이 우산 연출: 큰 화살표 대신 그림 속 우산 가장자리 네온이
+    깜빡이 방향으로 살짝 이동하며 흐르고, 화면이 방향 쪽으로 기울어
+    (_draw_face 회전) 우산이 기우는 느낌을 낸다.
+    밝은 빛줄기가 캐노피 곡선을 따라 반대쪽 끝에서 방향 쪽 끝으로 흘러가고
+    (1초 깜빡이 주기마다 한 번), 네온 전체도 방향 쪽으로 살짝 밀렸다 돌아온다.
+    실제 깜빡이 리듬(0.5초 켜짐/0.5초 꺼짐, 모찌 셰브론과 동일)에 맞춰 맥동하고,
+    꺼진 구간에도 옅게 남아 방향이 계속 읽힌다. 도형만 사용."""
+    age = t - self._expr_change_t
+    s = (math.sin(age * math.pi * 2 - math.pi / 2) + 1) / 2
+    a = 0.16 + 0.84 * (s ** 0.6)  # 네온 강도 0.16~1.0
+    phase = age % 1.0  # 흐름 위상
+    u_center = phase if direction > 0 else 1.0 - phase
+    shift_fx = direction * 0.006 * math.sin(phase * math.pi)  # 네온 전체 살짝 이동
+
+    def flow_gain(u: float) -> float:
+      return 0.35 + 0.65 * math.exp(-((u - u_center) / 0.20) ** 2)
+
+    w, h = rect.width, rect.height
+    rotation = math.radians(direction * (1.2 + 2.6 * a))
+    pivot_x, pivot_y = rect.x + w / 2, rect.y + h * 0.92
+    cos_r, sin_r = math.cos(rotation), math.sin(rotation)
+
+    def pt(fx: float, fy: float) -> rl.Vector2:
+      # 그림 비율 좌표 -> 회전 적용 화면 좌표 (텍스처 확대 1.06 근사 포함)
+      x = rect.x + w * (0.5 + (fx + shift_fx - 0.5) * 1.06)
+      y = rect.y + h * (0.92 + (fy - 0.92) * 1.06)
+      dx, dy = x - pivot_x, y - pivot_y
+      return rl.Vector2(pivot_x + dx * cos_r - dy * sin_r,
+                        pivot_y + dx * sin_r + dy * cos_r)
+
+    # 캐노피 윗곡선 (양끝 0.432/0.605, 끝 높이 0.318, 꼭대기 0.252)
+    top = []
+    for i in range(25):
+      tt = i / 24
+      fx = 0.432 + (0.605 - 0.432) * tt
+      fy = 0.318 - (0.318 - 0.252) * (1 - (2 * tt - 1) ** 2)
+      top.append(pt(fx, fy))
+    # 아래 물결 가장자리 (스캘럽 6개, 각 중심의 u 위치 함께 보관)
+    scallops = []
+    for i in range(6):
+      cx = 0.432 + (0.605 - 0.432) * (i + 0.5) / 6
+      sr = (0.605 - 0.432) / 6 / 2
+      scallops.append(((i + 0.5) / 6,
+                       [pt(cx + sr * math.cos(math.radians(180 * k / 6)),
+                           0.318 + sr * 0.45 * (h / w) * math.sin(math.radians(180 * k / 6)))
+                        for k in range(7)]))
+    # 네온 글로우 겹 + 밝은 코어: 선분별 알파로 빛줄기 흐름 표현
+    for width, rgb, base_a in [(max(13.0, w / 72), (255, 115, 20), 140),
+                               (max(9.0, w / 115), (255, 160, 60), 210),
+                               (max(5.0, w / 210), (255, 240, 215), 255)]:
+      for i, (p0, p1) in enumerate(zip(top, top[1:])):
+        u = (i + 0.5) / (len(top) - 1)
+        col = rl.Color(*rgb, int(base_a * a * flow_gain(u)))
+        rl.draw_line_ex(p0, p1, width, col)
+      for u, arc in scallops:
+        col = rl.Color(*rgb, int(base_a * a * flow_gain(u)))
+        for p0, p1 in zip(arc, arc[1:]):
+          rl.draw_line_ex(p0, p1, max(2.0, width - 2), col)
+    # 방향 쪽 가장자리에서 튀는 빗방울 네온 점: 위상에 맞춰 방향 쪽으로 이동·소멸
+    for i in range(6):
+      frac = i / 5
+      ang = math.radians(180 + 150 * frac) if direction < 0 else math.radians(360 - 150 * frac)
+      drift = (phase + i / 6) % 1.0
+      fx = 0.5185 + 0.0865 * (1.04 + 0.10 * drift) * math.cos(ang)
+      fy = 0.318 + 0.075 * (1.08 + 0.10 * drift) * math.sin(ang)
+      rl.draw_circle_v(pt(fx, fy),
+                       max(3.0, w * 0.0045 * (0.6 + 0.6 * a) * (1.0 - 0.4 * drift)),
+                       rl.Color(255, 185, 95, int(235 * a * (1.0 - 0.55 * drift))))
+
+  def _draw_flutter_leaves(self, rect: rl.Rectangle, t: float, direction: int) -> None:
+    """차선변경 나뭇잎 휘날림: 작은 나뭇잎들이 바람에 방향 쪽으로 날아가며
+    위아래로 펄럭이고 빙글빙글 돈다. 뾰족한 잎 모양 삼각형 부채꼴 + 잎맥, 도형만 사용."""
+    age = t - self._expr_change_t
+    w, h = rect.width, rect.height
+    # (시작 위치, 높이, 속도, 위상, 색) 고정 배치 — 미리보기와 같은 식
+    leaves = [
+      (0.08, 0.18, 0.82, 0.7, (96, 205, 110)), (0.31, 0.42, 0.64, 2.4, (140, 225, 130)),
+      (0.55, 0.25, 0.95, 4.1, (190, 235, 150)), (0.72, 0.60, 0.58, 1.3, (120, 200, 90)),
+      (0.18, 0.68, 0.88, 5.2, (140, 225, 130)), (0.44, 0.74, 0.70, 3.0, (96, 205, 110)),
+      (0.63, 0.12, 0.60, 5.8, (190, 235, 150)), (0.85, 0.35, 0.92, 0.2, (120, 200, 90)),
+      (0.26, 0.55, 0.76, 4.7, (96, 205, 110)), (0.50, 0.48, 0.66, 1.9, (140, 225, 130)),
+      (0.90, 0.70, 0.84, 3.6, (190, 235, 150)), (0.05, 0.80, 0.62, 2.9, (120, 200, 90)),
+    ]
+    for seed_x, seed_y, speed, ph, rgb in leaves:
+      prog = (seed_x + age * 0.22 * speed) % 1.15
+      x = rect.x + (prog if direction > 0 else 1.0 - prog) * w
+      y = rect.y + h * seed_y + math.sin(age * 3.1 * speed + ph) * h * 0.035 - prog * h * 0.05
+      rot = age * 4.2 * speed + ph
+      lw = w * 0.020 * speed
+      lh = lw * 0.42 * abs(math.cos(rot)) + 2
+      ca, sa = math.cos(rot * 0.7), math.sin(rot * 0.7)
+      fade = min(1.0, prog * 6, max(0.0, 1.12 - prog) * 6)
+      if fade <= 0:
+        continue
+      col = rl.Color(*rgb, int(225 * fade))
+      # 뾰족한 잎 윤곽점
+      pts = []
+      for i in range(13):
+        u = i / 12
+        lx, ly = (u - 0.5) * 2 * lw, math.sin(u * math.pi) * lh
+        pts.append(rl.Vector2(x + lx * ca - ly * sa, y + lx * sa + ly * ca))
+      for i in range(12, -1, -1):
+        u = i / 12
+        lx, ly = (u - 0.5) * 2 * lw, -math.sin(u * math.pi) * lh
+        pts.append(rl.Vector2(x + lx * ca - ly * sa, y + lx * sa + ly * ca))
+      center = rl.Vector2(x, y)
+      # 그림자 (아래로 오프셋, 반투명)
+      sh_col = rl.Color(0, 8, 4, int(110 * fade))
+      sh_c = rl.Vector2(x + 8, y + 14)
+      for p0, p1 in zip(pts, pts[1:] + pts[:1]):
+        rl.draw_triangle(sh_c, rl.Vector2(p0.x + 8, p0.y + 14),
+                         rl.Vector2(p1.x + 8, p1.y + 14), sh_col)
+      for p0, p1 in zip(pts, pts[1:] + pts[:1]):
+        # 그라데이션 근사: 아래쪽 절반은 어둡게, 위쪽은 밝게
+        shade = 0.55 if (p0.y + p1.y) / 2 > y else 1.15
+        c = rl.Color(min(255, int(rgb[0] * shade)), min(255, int(rgb[1] * shade)),
+                     min(255, int(rgb[2] * shade)), int(225 * fade))
+        rl.draw_triangle(center, p0, p1, c)
+      rl.draw_line_ex(rl.Vector2(x - lw * ca, y - lw * sa),
+                      rl.Vector2(x + lw * ca, y + lw * sa), 3,
+                      rl.Color(240, 255, 220, int(225 * fade)))
+      # 곁맥: 중심맥에서 끝 쪽으로 비스듬히
+      for i in range(1, 6):
+        u = i / 6
+        bx = x + (u - 0.5) * 2 * lw * ca
+        by = y + (u - 0.5) * 2 * lw * sa
+        spread = math.sin(u * math.pi) * lh * 0.8
+        for sgn in (-1, 1):
+          ex = bx + lw * 0.34 * ca - sgn * spread * sa
+          ey = by + lw * 0.34 * sa + sgn * spread * ca
+          rl.draw_line_ex(rl.Vector2(bx, by), rl.Vector2(ex, ey), 2,
+                          rl.Color(225, 250, 205, int(200 * fade)))
