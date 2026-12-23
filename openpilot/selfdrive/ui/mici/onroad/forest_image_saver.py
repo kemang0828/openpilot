@@ -134,10 +134,11 @@ class ForestImageSaver(MochiSaver):
     else:
       try:
         lp = ui_state.sm["lateralPlan"]
-        desire = int(lp.desire)  # Desire: turnLeft1 turnRight2 laneChangeLeft3 laneChangeRight4
+        # capnp enum은 int() 변환이 안 돼 .raw로 읽는다 (int()면 예외로 desire가 항상 0)
+        desire = int(lp.desire.raw)  # Desire: turnLeft1 turnRight2 laneChangeLeft3 laneChangeRight4
         # 실제 차선변경 진행 상태도 함께 본다 (desire보다 일찍/늦게까지 잡힘)
-        lc_state = int(lp.laneChangeState)  # off0 pre1 starting2 finishing3
-        lc_dir = int(lp.laneChangeDirection)  # none0 left1 right2
+        lc_state = int(lp.laneChangeState.raw)  # off0 pre1 starting2 finishing3
+        lc_dir = int(lp.laneChangeDirection.raw)  # none0 left1 right2
       except Exception:
         desire = lc_state = lc_dir = 0
       # 실제 차선변경은 30km/h 이상 + 인게이지에서만 desire가 생겨
@@ -208,6 +209,7 @@ class ForestImageSaver(MochiSaver):
       self._draw_flutter_leaves(rect, t, -1 if expr == "lane_left" else 1)
     self._draw_egpu_badge(rect, t)
     self._draw_traffic_badge(rect)
+    self._draw_speed_badge(rect)
     if expr == "engage":
       self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
     elif expr == "disengage":
@@ -254,6 +256,27 @@ class ForestImageSaver(MochiSaver):
       if (i == 0 and state == 1) or (i == 2 and state == 2) or (i == 1 and state == 3):
         rl.draw_circle(int(cx), int(cy), int(40 * s), rl.Color(*rgb, 80))
       rl.draw_circle(int(cx), int(cy), int(28 * s), rl.Color(*rgb, 255))
+
+  def _draw_speed_badge(self, rect: rl.Rectangle) -> None:
+    """현재 속도 표시 (왼쪽 아래): km/h 큰 숫자."""
+    try:
+      kmh = max(0, int(round(float(ui_state.sm["carState"].vEgo) * 3.6)))
+    except Exception:
+      return
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    font = gui_app.font(FontWeight.BOLD)
+    num, unit = str(kmh), "km/h"
+    num_size, unit_size = int(110 * s), int(48 * s)
+    nw = measure_text_cached(font, num, num_size).x
+    uw = measure_text_cached(font, unit, unit_size).x
+    w, h = nw + uw + 90 * s, 150 * s
+    x, y = rect.x + 36 * s, rect.y + rect.height - h - 30 * s
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
+                              rl.Color(10, 14, 24, 190))
+    rl.draw_text_ex(font, num, rl.Vector2(x + 36 * s, y + 16 * s), num_size, 0,
+                    rl.Color(255, 255, 255, 255))
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 48 * s + nw, y + 78 * s), unit_size, 0,
+                    rl.Color(190, 220, 255, 255))
 
   def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
     """AUTO START/STOP 네온 글자 맥동 (아래 가운데)."""
