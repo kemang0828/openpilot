@@ -379,17 +379,23 @@ class ForestImageSaver(MochiSaver):
     elif now < self._traffic_state_until:
       state = self._traffic_state
     s = min(rect.width / 2160.0, rect.height / 1080.0)
-    w, h = 116 * s, 284 * s
+    w, h = 144 * s, 352 * s
     x, y = rect.x + rect.width - w - 36 * s, rect.y + 30 * s
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.28, 12, rl.Color(10, 14, 24, 200))
-    lamps = [(255, 60, 60) if state == 1 else (90, 45, 45),
-             (255, 190, 40) if state == 3 else (90, 75, 40),
-             (50, 230, 120) if state == 2 else (40, 80, 55)]
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.28, 12, rl.Color(5, 8, 16, 225))
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(x, y, w, h), 0.28, 12, max(2, int(4 * s)),
+                                       rl.Color(220, 235, 255, 150))
+    lamps = [(255, 35, 35) if state == 1 else (70, 32, 32),
+             (255, 165, 0) if state == 3 else (72, 55, 28),
+             (0, 255, 120) if state == 2 else (28, 68, 45)]
     for i, rgb in enumerate(lamps):
-      cx, cy = x + w / 2, y + (52 + i * 90) * s
-      if (i == 0 and state == 1) or (i == 2 and state == 2) or (i == 1 and state == 3):
-        rl.draw_circle(int(cx), int(cy), int(50 * s), rl.Color(*rgb, 80))
-      rl.draw_circle(int(cx), int(cy), int(35 * s), rl.Color(*rgb, 255))
+      cx, cy = x + w / 2, y + (64 + i * 112) * s
+      active = (i == 0 and state == 1) or (i == 2 and state == 2) or (i == 1 and state == 3)
+      if active:
+        rl.draw_circle(int(cx), int(cy), int(64 * s), rl.Color(*rgb, 95))
+        rl.draw_circle(int(cx), int(cy), int(50 * s), rl.Color(255, 255, 255, 235))
+      rl.draw_circle(int(cx), int(cy), int(44 * s), rl.Color(*rgb, 255))
+      if active:
+        rl.draw_circle(int(cx - 14 * s), int(cy - 14 * s), int(13 * s), rl.Color(255, 255, 255, 190))
 
   def _draw_speed_badge(self, rect: rl.Rectangle) -> None:
     """현재 속도 표시 (왼쪽 아래): km/h 큰 숫자."""
