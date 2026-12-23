@@ -51,6 +51,7 @@ class ForestImageSaver(MochiSaver):
     self._textures: dict[str, rl.Texture] = {}
     self._hazard_until = 0.0  # 비상등(좌+우 동시) 래치 종료 시각
     self._blink_until = {"blink_left": 0.0, "blink_right": 0.0}
+    self._blink_since = {"blink_left": None, "blink_right": None}
     self._both_since = None
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
@@ -98,13 +99,27 @@ class ForestImageSaver(MochiSaver):
     try:
       cs = ui_state.sm["carState"]
       left, right = bool(cs.leftBlinker), bool(cs.rightBlinker)
+      # 실제 오토홀드(AVH) 상태. 모찌의 브레이크 밟았다 떼기 추정과 달리
+      # 크루즈가 켜져 있어도, UI 시작 전에 이미 걸려 있어도 바로 잡힌다.
+      brake_hold = bool(cs.brakeHoldActive)
+      stopped = bool(cs.standstill) or abs(float(cs.vEgo)) < 0.5
     except Exception:
       left = right = False
+      brake_hold = False
+      stopped = False
     # 깜빡이 신호는 램프 점멸을 따라 꺼지는 구간이 있어 1.6초 래치한다.
     if left:
       self._blink_until["blink_left"] = now + 1.6
+      if self._blink_since["blink_left"] is None:
+        self._blink_since["blink_left"] = now
+    elif now >= self._blink_until["blink_left"]:
+      self._blink_since["blink_left"] = None
     if right:
       self._blink_until["blink_right"] = now + 1.6
+      if self._blink_since["blink_right"] is None:
+        self._blink_since["blink_right"] = now
+    elif now >= self._blink_until["blink_right"]:
+      self._blink_since["blink_right"] = None
     if left and right:
       # 방향 전환 직후에도 양쪽이 잠깐 겹치므로 0.7초 이상 동시일 때만 비상등
       if self._both_since is None:
@@ -118,12 +133,25 @@ class ForestImageSaver(MochiSaver):
       expr = "hazard"
     else:
       try:
-        desire = int(ui_state.sm["lateralPlan"].desire)  # Desire: turnLeft1 turnRight2 laneChangeLeft3 laneChangeRight4
+        lp = ui_state.sm["lateralPlan"]
+        desire = int(lp.desire)  # Desire: turnLeft1 turnRight2 laneChangeLeft3 laneChangeRight4
+        # 실제 차선변경 진행 상태도 함께 본다 (desire보다 일찍/늦게까지 잡힘)
+        lc_state = int(lp.laneChangeState)  # off0 pre1 starting2 finishing3
+        lc_dir = int(lp.laneChangeDirection)  # none0 left1 right2
       except Exception:
-        desire = 0
-      if desire == 3:
+        desire = lc_state = lc_dir = 0
+      # 실제 차선변경은 30km/h 이상 + 인게이지에서만 desire가 생겨
+      # 주차 중에는 신호 자체가 없다. 정지 중 깜빡이를 2.5초 이상 켜 두면
+      # 차선변경 장면을 미리보기로 보여준다.
+      preview_left = (stopped and self._blink_since["blink_left"] is not None
+                      and now - self._blink_since["blink_left"] >= 2.5
+                      and now < self._blink_until["blink_left"])
+      preview_right = (stopped and self._blink_since["blink_right"] is not None
+                       and now - self._blink_since["blink_right"] >= 2.5
+                       and now < self._blink_until["blink_right"])
+      if desire == 3 or (lc_state != 0 and lc_dir == 1) or (preview_left and not preview_right):
         expr = "lane_left"
-      elif desire == 4:
+      elif desire == 4 or (lc_state != 0 and lc_dir == 2) or preview_right:
         expr = "lane_right"
       elif desire == 1:
         expr = "blink_left"
@@ -136,6 +164,16 @@ class ForestImageSaver(MochiSaver):
         expr = "blink_left"
       elif now < self._blink_until["blink_right"]:
         expr = "blink_right"
+    if expr is None:
+      # 모찌 우선순위에서는 신호대기(traffic)가 오토홀드보다 위라, 정지신호
+      # 인식값이 켜진 채 정지하면 오토홀드 장면이 가려져 안 나온다.
+      # 숲 그림에서는 오토홀드가 신호대기를 이기게 한다. 단, 인게이지/해제/
+      # 출발 전환 장면(AUTO START/STOP)은 잠깐 먼저 보여준다.
+      if self._transient[0] and now < self._transient[1]:
+        if self._expr in ("traffic", "autohold"):
+          expr = self._transient[0]
+      elif brake_hold or now < self._hold_until:
+        expr = "autohold"
     if expr is not None and expr != self._expr:
       self._expr = expr
       self._expr_change_t = rl.get_time()
