@@ -406,16 +406,16 @@ class ForestImageSaver(MochiSaver):
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     num, unit = str(kmh), "km/h"
-    num_size, unit_size = int(136 * s), int(58 * s)
+    num_size, unit_size = int(162 * s), int(68 * s)
     nw = measure_text_cached(font, num, num_size).x
     uw = measure_text_cached(font, unit, unit_size).x
-    w, h = nw + uw + 108 * s, 182 * s
+    w, h = nw + uw + 118 * s, 216 * s
     x, y = rect.x + 36 * s, rect.y + rect.height - h - 30 * s
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
                               rl.Color(10, 14, 24, 190))
-    rl.draw_text_ex(font, num, rl.Vector2(x + 42 * s, y + 20 * s), num_size, 0,
+    rl.draw_text_ex(font, num, rl.Vector2(x + 46 * s, y + 24 * s), num_size, 0,
                     rl.Color(255, 255, 255, 255))
-    rl.draw_text_ex(font, unit, rl.Vector2(x + 56 * s + nw, y + 98 * s), unit_size, 0,
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 62 * s + nw, y + 118 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
 
   def _draw_cruise_badge(self, rect: rl.Rectangle) -> None:
@@ -433,20 +433,20 @@ class ForestImageSaver(MochiSaver):
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     label, num, unit = "목표", (str(int(round(target))) if is_set else "--"), "km/h"
-    label_size, num_size, unit_size = int(54 * s), int(136 * s), int(58 * s)
+    label_size, num_size, unit_size = int(64 * s), int(162 * s), int(68 * s)
     lw = measure_text_cached(font, label, label_size).x
     nw = measure_text_cached(font, num, num_size).x
     uw = measure_text_cached(font, unit, unit_size).x
-    w, h = lw + nw + uw + 150 * s, 182 * s
+    w, h = lw + nw + uw + 164 * s, 216 * s
     x, y = rect.x + rect.width - w - 36 * s, rect.y + rect.height - h - 30 * s
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
                               rl.Color(10, 14, 24, 190))
     main = (140, 255, 190) if (is_set and enabled) else (170, 180, 195)
-    rl.draw_text_ex(font, label, rl.Vector2(x + 42 * s, y + 104 * s), label_size, 0,
+    rl.draw_text_ex(font, label, rl.Vector2(x + 46 * s, y + 124 * s), label_size, 0,
                     rl.Color(190, 220, 255, 255))
-    rl.draw_text_ex(font, num, rl.Vector2(x + 64 * s + lw, y + 20 * s), num_size, 0,
+    rl.draw_text_ex(font, num, rl.Vector2(x + 70 * s + lw, y + 24 * s), num_size, 0,
                     rl.Color(*main, 255))
-    rl.draw_text_ex(font, unit, rl.Vector2(x + 78 * s + lw + nw, y + 98 * s), unit_size, 0,
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 86 * s + lw + nw, y + 118 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
 
   # 감속 이유(desiredSource) 한글 이름: 갑자기 속도가 낮아지는 이유 표시용
