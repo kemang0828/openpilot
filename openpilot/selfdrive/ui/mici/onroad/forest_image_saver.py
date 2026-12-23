@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pyray as rl
 
+from openpilot.cereal import car
 from openpilot.selfdrive.ui.mici.onroad.mochi_saver import MochiSaver
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -56,6 +57,7 @@ class ForestImageSaver(MochiSaver):
     self._both_since = None
     self._start_until = 0.0  # 출발 장면 유지 종료 시각
     self._was_stopped = False  # 정지 상태였는지 (출발 감지용 래치)
+    self._prev_brake_hold = False  # 직전 오토홀드 상태 (해제 순간 감지용)
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
 
@@ -119,11 +121,18 @@ class ForestImageSaver(MochiSaver):
       # 실제 오토홀드(AVH) 상태. 모찌의 브레이크 밟았다 떼기 추정과 달리
       # 크루즈가 켜져 있어도, UI 시작 전에 이미 걸려 있어도 바로 잡힌다.
       brake_hold = bool(cs.brakeHoldActive)
-      stopped = bool(cs.standstill) or abs(float(cs.vEgo)) < 0.5
+      standstill = bool(cs.standstill)
+      stopped = standstill or abs(float(cs.vEgo)) < 0.5
+      gas = bool(cs.gasPressed)
+      gear_drive = cs.gearShifter in (car.CarState.GearShifter.drive,
+                                       car.CarState.GearShifter.low)
     except Exception:
       left = right = False
       brake_hold = False
+      standstill = False
       stopped = False
+      gas = False
+      gear_drive = False
     # 깜빡이 신호는 램프 점멸을 따라 꺼지는 구간이 있어 1.6초 래치한다.
     if left:
       self._blink_until["blink_left"] = now + 1.6
@@ -153,15 +162,25 @@ class ForestImageSaver(MochiSaver):
       v_ego = abs(float(cs.vEgo))
     except Exception:
       v_ego = 0.0
-    if v_ego < 0.2:
+    was_stopped = self._was_stopped
+    if v_ego < 0.2 and (standstill or brake_hold or v_ego < 0.05):
+      # 완전히 멈춘 경우만 출발 래치를 건다 (서행 중 가속과 구분)
       self._was_stopped = True
-    elif self._was_stopped and v_ego > 0.3:
-      # 오토홀드에서 출발하면 속도가 붙기 전 오토홀드 장면이 계속 보여
-      # 출발 장면이 오토홀드로 나온 것처럼 보였다. 낮은 속도에서 바로
-      # 출발 장면으로 바꾸고 오토홀드 추정을 지운다.
+      was_stopped = True
+    # 오토홀드에서 출발할 때는 가속페달을 밟아도 brakeHoldActive가
+    # 잠깐 더 켜져 있고 속도는 아직 0이라, 속도만 기다리면 그 사이
+    # 오토홀드 장면이 출발 장면 앞에 잠시 끼어 보인다. 그래서 D에서
+    # 가속페달을 밟는 순간을 출발로 보고 바로 출발 장면으로 바꾼다.
+    # 크루즈 재출발처럼 페달 없이 출발하면 오토홀드 해제 + 미세한
+    # 속도 상승, 그 외에는 기존 속도 기준을 폴백으로 쓴다.
+    hold_released = self._prev_brake_hold and not brake_hold
+    if was_stopped and ((gas and gear_drive)
+                              or (hold_released and v_ego > 0.1)
+                              or v_ego > 0.3):
       self._start_until = now + 3.0
       self._was_stopped = False
       self._hold_until = 0.0
+    self._prev_brake_hold = brake_hold
     expr = None
     if now < self._hazard_until:
       expr = "hazard"
@@ -209,14 +228,20 @@ class ForestImageSaver(MochiSaver):
       if self._transient[0] and now < self._transient[1]:
         if self._expr in ("traffic", "autohold"):
           expr = self._transient[0]
-      elif (brake_hold and stopped) or now < self._hold_until:
+      elif stopped and not gas and (brake_hold or now < self._hold_until):
+        # 오토홀드 추정은 정지 중에만 쓴다. 출발 뒤에도 _hold_until이
+        # 남아 있으면 움직이는 중에 오토홀드 장면이 다시 끼어 보인다.
         expr = "autohold"
+      elif self._expr == "autohold" and (gas or not stopped):
+        # 모찌 로직이 이미 오토홀드로 정해 둔 경우에도, 가속 중이거나
+        # 움직이기 시작했으면 오토홀드 장면을 남기지 않는다.
+        expr = "driving"
     if expr is not None and expr != self._expr:
       self._expr = expr
       self._expr_change_t = rl.get_time()
       try:
         with open("/tmp/forest-debug.log", "a") as f:
-          f.write(f"{time.strftime('%H:%M:%S')} expr={expr} L={left} R={right} hold={brake_hold} v={v_ego:.2f}\n")
+          f.write(f"{time.strftime('%H:%M:%S')} expr={expr} L={left} R={right} hold={brake_hold} gas={gas} v={v_ego:.2f}\n")
       except Exception:
         pass
 
