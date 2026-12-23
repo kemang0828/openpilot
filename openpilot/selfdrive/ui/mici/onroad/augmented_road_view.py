@@ -24,8 +24,6 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from enum import IntEnum
 
 from openpilot.selfdrive.ui.mici.onroad.traffic_light import TrafficLight
-from openpilot.selfdrive.ui.mici.onroad.mochi_saver import MochiSaver
-from openpilot.selfdrive.ui.mici.onroad.robot_saver import RobotSaver
 from openpilot.selfdrive.ui.mici.onroad.forest_image_saver import ForestImageSaver
 import math
 from openpilot.common.params import Params
@@ -177,9 +175,7 @@ class AugmentedRoadView(CameraView):
     self._confidence_ball = ConfidenceBall()
     self._side_shown = False  # last frame was settled on this screen while onroad (side column label trigger)
     self._traffic_light = TrafficLight()
-    self._mochi_saver = MochiSaver()
-    self._robot_saver = RobotSaver()
-    self._forest_saver = ForestImageSaver()
+    self._forest_saver = ForestImageSaver()  # 지브리 스타일 화면보호기 (단일 모드)
     self._offroad_label = UnifiedLabel("start the car to\nuse openpilot", 54, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
                                        alignment=TextAlignment.CENTER,
@@ -234,10 +230,8 @@ class AugmentedRoadView(CameraView):
     super()._handle_mouse_release(mouse_pos)
 
   def _face_saver(self):
-    """선택된 화면보호기 (OnroadFaceMode 0: 모찌, 1: 로봇, 2: 숲 그림)."""
-    if ui_state.onroad_face_mode == 2:
-      return self._forest_saver
-    return self._robot_saver if ui_state.onroad_face_mode == 1 else self._mochi_saver
+    """지브리 스타일 화면보호기 (단일 모드, OnroadFaceMode 값과 무관)."""
+    return self._forest_saver
 
   def _handle_mouse_event(self, mouse_event: MouseEvent) -> None:
     # 화면보호기: 주행 화면 길게 누르기 / 얼굴 화면 터치 복귀
