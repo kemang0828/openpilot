@@ -230,13 +230,13 @@ class ForestImageSaver(MochiSaver):
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     x, y = rect.x + 36 * s, rect.y + 30 * s
     font = gui_app.font(FontWeight.BOLD)
-    size = int(54 * s)
+    size = int(68 * s)
     tw = measure_text_cached(font, label, size).x
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, tw + 110 * s, 84 * s), 0.5, 12,
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, tw + 132 * s, 104 * s), 0.5, 12,
                               rl.Color(10, 14, 24, 190))
-    rl.draw_circle(int(x + 42 * s), int(y + 42 * s), int(20 * s), rl.Color(*rgb, 255))
-    rl.draw_circle(int(x + 42 * s), int(y + 42 * s), int(30 * s), rl.Color(*rgb, 70))
-    rl.draw_text_ex(font, label, rl.Vector2(x + 78 * s, y + 12 * s), size, 0,
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(25 * s), rl.Color(*rgb, 255))
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(37 * s), rl.Color(*rgb, 70))
+    rl.draw_text_ex(font, label, rl.Vector2(x + 94 * s, y + 15 * s), size, 0,
                     rl.Color(*rgb, 255))
 
   def _draw_traffic_badge(self, rect: rl.Rectangle) -> None:
@@ -246,17 +246,17 @@ class ForestImageSaver(MochiSaver):
     except Exception:
       state = 0
     s = min(rect.width / 2160.0, rect.height / 1080.0)
-    w, h = 92 * s, 228 * s
+    w, h = 116 * s, 284 * s
     x, y = rect.x + rect.width - w - 36 * s, rect.y + 30 * s
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.28, 12, rl.Color(10, 14, 24, 200))
     lamps = [(255, 60, 60) if state == 1 else (90, 45, 45),
              (255, 190, 40) if state == 3 else (90, 75, 40),
              (50, 230, 120) if state == 2 else (40, 80, 55)]
     for i, rgb in enumerate(lamps):
-      cx, cy = x + w / 2, y + (42 + i * 72) * s
+      cx, cy = x + w / 2, y + (52 + i * 90) * s
       if (i == 0 and state == 1) or (i == 2 and state == 2) or (i == 1 and state == 3):
-        rl.draw_circle(int(cx), int(cy), int(40 * s), rl.Color(*rgb, 80))
-      rl.draw_circle(int(cx), int(cy), int(28 * s), rl.Color(*rgb, 255))
+        rl.draw_circle(int(cx), int(cy), int(50 * s), rl.Color(*rgb, 80))
+      rl.draw_circle(int(cx), int(cy), int(35 * s), rl.Color(*rgb, 255))
 
   def _draw_speed_badge(self, rect: rl.Rectangle) -> None:
     """현재 속도 표시 (왼쪽 아래): km/h 큰 숫자."""
@@ -267,16 +267,16 @@ class ForestImageSaver(MochiSaver):
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     num, unit = str(kmh), "km/h"
-    num_size, unit_size = int(110 * s), int(48 * s)
+    num_size, unit_size = int(136 * s), int(58 * s)
     nw = measure_text_cached(font, num, num_size).x
     uw = measure_text_cached(font, unit, unit_size).x
-    w, h = nw + uw + 90 * s, 150 * s
+    w, h = nw + uw + 108 * s, 182 * s
     x, y = rect.x + 36 * s, rect.y + rect.height - h - 30 * s
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
                               rl.Color(10, 14, 24, 190))
-    rl.draw_text_ex(font, num, rl.Vector2(x + 36 * s, y + 16 * s), num_size, 0,
+    rl.draw_text_ex(font, num, rl.Vector2(x + 42 * s, y + 20 * s), num_size, 0,
                     rl.Color(255, 255, 255, 255))
-    rl.draw_text_ex(font, unit, rl.Vector2(x + 48 * s + nw, y + 78 * s), unit_size, 0,
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 56 * s + nw, y + 98 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
 
   def _draw_cruise_badge(self, rect: rl.Rectangle) -> None:
@@ -294,20 +294,20 @@ class ForestImageSaver(MochiSaver):
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     label, num, unit = "목표", (str(int(round(target))) if is_set else "--"), "km/h"
-    label_size, num_size, unit_size = int(44 * s), int(110 * s), int(48 * s)
+    label_size, num_size, unit_size = int(54 * s), int(136 * s), int(58 * s)
     lw = measure_text_cached(font, label, label_size).x
     nw = measure_text_cached(font, num, num_size).x
     uw = measure_text_cached(font, unit, unit_size).x
-    w, h = lw + nw + uw + 126 * s, 150 * s
+    w, h = lw + nw + uw + 150 * s, 182 * s
     x, y = rect.x + rect.width - w - 36 * s, rect.y + rect.height - h - 30 * s
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
                               rl.Color(10, 14, 24, 190))
     main = (140, 255, 190) if (is_set and enabled) else (170, 180, 195)
-    rl.draw_text_ex(font, label, rl.Vector2(x + 36 * s, y + 82 * s), label_size, 0,
+    rl.draw_text_ex(font, label, rl.Vector2(x + 42 * s, y + 104 * s), label_size, 0,
                     rl.Color(190, 220, 255, 255))
-    rl.draw_text_ex(font, num, rl.Vector2(x + 54 * s + lw, y + 16 * s), num_size, 0,
+    rl.draw_text_ex(font, num, rl.Vector2(x + 64 * s + lw, y + 20 * s), num_size, 0,
                     rl.Color(*main, 255))
-    rl.draw_text_ex(font, unit, rl.Vector2(x + 66 * s + lw + nw, y + 78 * s), unit_size, 0,
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 78 * s + lw + nw, y + 98 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
 
   def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
