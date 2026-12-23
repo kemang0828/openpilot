@@ -57,7 +57,13 @@ class ForestImageSaver(MochiSaver):
       jpg = _CACHE_DIR / name
       if not jpg.exists() or jpg.stat().st_size == 0:
         jpg.write_bytes(base64.b64decode((_ASSET_DIR / (name + ".b64")).read_bytes()))
-      self._textures[expr] = gui_app.texture(str(jpg), w, h, keep_aspect_ratio=False)
+      # 콤마 raylib는 JPG를 읽지 못한다(Data format not supported).
+      # PIL로 PNG로 바꿔 캐시한 뒤 텍스처로 불러온다.
+      png = jpg.with_suffix(".png")
+      if not png.exists() or png.stat().st_size == 0:
+        from PIL import Image
+        Image.open(jpg).convert("RGB").save(png)
+      self._textures[expr] = gui_app.texture(str(png), w, h, keep_aspect_ratio=False)
     return self._textures[expr]
 
   def _select_expression(self, now: float) -> None:
