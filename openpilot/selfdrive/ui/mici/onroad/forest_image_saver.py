@@ -138,9 +138,13 @@ class ForestImageSaver(MochiSaver):
     elif now >= self._blink_until["blink_right"]:
       self._blink_since["blink_right"] = None
     if left and right:
-      # 비상등은 양쪽 램프가 동시에 켜진다. 예전에는 방향 전환 겹침을
-      # 피하려고 0.7초 기다렸는데, 그 사이 왼쪽 깜빡이 장면이 먼저 떠서
-      # 늦게 보였다. 양쪽 동시면 바로 비상등으로 본다.
+      self._hazard_until = now + 1.6
+    elif (now < self._blink_until["blink_left"] and now < self._blink_until["blink_right"]
+          and self._blink_since["blink_left"] is not None
+          and self._blink_since["blink_right"] is not None
+          and abs(self._blink_since["blink_left"] - self._blink_since["blink_right"]) < 0.9):
+      # UI 프레임에서 양쪽 동시인 순간을 놓쳐도, 양쪽 래치가 겹치고
+      # 켜진 시각이 가까우면 비상등으로 본다 (방향 전환은 시각이 멀다).
       self._hazard_until = now + 1.6
     # 출발 감지: 모찌 조건(직전 프레임 0.3 미만 + 현재 0.5 초과)은 속도가
     # 서서히 오르면 한 프레임에 그만큼 뛰지 않아 거의 안 걸린다.
@@ -149,11 +153,15 @@ class ForestImageSaver(MochiSaver):
       v_ego = abs(float(cs.vEgo))
     except Exception:
       v_ego = 0.0
-    if v_ego < 0.3:
+    if v_ego < 0.2:
       self._was_stopped = True
-    elif self._was_stopped and v_ego > 0.8:
+    elif self._was_stopped and v_ego > 0.3:
+      # 오토홀드에서 출발하면 속도가 붙기 전 오토홀드 장면이 계속 보여
+      # 출발 장면이 오토홀드로 나온 것처럼 보였다. 낮은 속도에서 바로
+      # 출발 장면으로 바꾸고 오토홀드 추정을 지운다.
       self._start_until = now + 3.0
       self._was_stopped = False
+      self._hold_until = 0.0
     expr = None
     if now < self._hazard_until:
       expr = "hazard"
@@ -201,11 +209,16 @@ class ForestImageSaver(MochiSaver):
       if self._transient[0] and now < self._transient[1]:
         if self._expr in ("traffic", "autohold"):
           expr = self._transient[0]
-      elif brake_hold or now < self._hold_until:
+      elif (brake_hold and stopped) or now < self._hold_until:
         expr = "autohold"
     if expr is not None and expr != self._expr:
       self._expr = expr
       self._expr_change_t = rl.get_time()
+      try:
+        with open("/tmp/forest-debug.log", "a") as f:
+          f.write(f"{time.strftime('%H:%M:%S')} expr={expr} L={left} R={right} hold={brake_hold} v={v_ego:.2f}\n")
+      except Exception:
+        pass
 
   def _draw_face(self, rect: rl.Rectangle, t: float) -> None:
     expr = self._expr
