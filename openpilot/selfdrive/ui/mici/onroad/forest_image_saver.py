@@ -54,6 +54,8 @@ class ForestImageSaver(MochiSaver):
     self._blink_until = {"blink_left": 0.0, "blink_right": 0.0}
     self._blink_since = {"blink_left": None, "blink_right": None}
     self._both_since = None
+    self._start_until = 0.0  # 출발 장면 유지 종료 시각
+    self._was_stopped = False  # 정지 상태였는지 (출발 감지용 래치)
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
 
@@ -136,16 +138,27 @@ class ForestImageSaver(MochiSaver):
     elif now >= self._blink_until["blink_right"]:
       self._blink_since["blink_right"] = None
     if left and right:
-      # 방향 전환 직후에도 양쪽이 잠깐 겹치므로 0.7초 이상 동시일 때만 비상등
-      if self._both_since is None:
-        self._both_since = now
-      elif now - self._both_since > 0.7:
-        self._hazard_until = now + 1.6
-    else:
-      self._both_since = None
+      # 비상등은 양쪽 램프가 동시에 켜진다. 예전에는 방향 전환 겹침을
+      # 피하려고 0.7초 기다렸는데, 그 사이 왼쪽 깜빡이 장면이 먼저 떠서
+      # 늦게 보였다. 양쪽 동시면 바로 비상등으로 본다.
+      self._hazard_until = now + 1.6
+    # 출발 감지: 모찌 조건(직전 프레임 0.3 미만 + 현재 0.5 초과)은 속도가
+    # 서서히 오르면 한 프레임에 그만큼 뛰지 않아 거의 안 걸린다.
+    # 정지 래치를 두고, 정지 후 속도가 붙으면 출발 장면을 3초 보여준다.
+    try:
+      v_ego = abs(float(cs.vEgo))
+    except Exception:
+      v_ego = 0.0
+    if v_ego < 0.3:
+      self._was_stopped = True
+    elif self._was_stopped and v_ego > 0.8:
+      self._start_until = now + 3.0
+      self._was_stopped = False
     expr = None
     if now < self._hazard_until:
       expr = "hazard"
+    elif now < self._start_until:
+      expr = "start"
     else:
       try:
         lp = ui_state.sm["lateralPlan"]
