@@ -10,6 +10,7 @@
 import base64
 import math
 import threading
+import time
 from pathlib import Path
 
 import pyray as rl
@@ -88,6 +89,20 @@ class ForestImageSaver(MochiSaver):
     return self._textures[expr]
 
   def _select_expression(self, now: float) -> None:
+    # 주차 중 미리보기: /tmp/forest-preview.txt에 장면 이름을 쓰면
+    # 정지 상태에서만 6초간 그 장면을 보여준다 (주행 신호를 속이지 않음).
+    try:
+      pf = Path("/tmp/forest-preview.txt")
+      if pf.exists() and time.time() - pf.stat().st_mtime < 6:
+        scene = pf.read_text().strip()
+        cs0 = ui_state.sm["carState"]
+        if scene in SCENE_FILES and (bool(cs0.standstill) or abs(float(cs0.vEgo)) < 0.5):
+          if scene != self._expr:
+            self._expr = scene
+            self._expr_change_t = rl.get_time()
+          return
+    except Exception:
+      pass
     # 모찌 로직을 먼저 돌려 인게이지/출발/오토홀드 상태 추적을 유지한다.
     super()._select_expression(now)
     # 단, 모찌 우선순위에서는 신호대기(traffic)·오토홀드·전환 장면이
@@ -212,6 +227,18 @@ class ForestImageSaver(MochiSaver):
     self._draw_speed_badge(rect)
     self._draw_cruise_badge(rect)
     self._draw_decel_reason_badge(rect, t)
+    try:
+      pf = Path("/tmp/forest-preview.txt")
+      if pf.exists() and time.time() - pf.stat().st_mtime < 6:
+        s = min(rect.width / 2160.0, rect.height / 1080.0)
+        font = gui_app.font(FontWeight.BOLD)
+        label = "미리보기"
+        tw = measure_text_cached(font, label, int(54 * s)).x
+        x = rect.x + (rect.width - tw) / 2
+        rl.draw_rectangle_rounded(rl.Rectangle(x - 36 * s, rect.y + rect.height - 300 * s, tw + 72 * s, 92 * s), 0.4, 12, rl.Color(10, 14, 24, 190))
+        rl.draw_text_ex(font, label, rl.Vector2(x, rect.y + rect.height - 282 * s), int(54 * s), 0, rl.Color(255, 230, 160, 255))
+    except Exception:
+      pass
     if expr == "engage":
       self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
     elif expr == "disengage":
