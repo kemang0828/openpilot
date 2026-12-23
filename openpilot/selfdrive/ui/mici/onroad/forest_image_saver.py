@@ -210,6 +210,7 @@ class ForestImageSaver(MochiSaver):
     self._draw_egpu_badge(rect, t)
     self._draw_traffic_badge(rect)
     self._draw_speed_badge(rect)
+    self._draw_cruise_badge(rect)
     if expr == "engage":
       self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
     elif expr == "disengage":
@@ -276,6 +277,37 @@ class ForestImageSaver(MochiSaver):
     rl.draw_text_ex(font, num, rl.Vector2(x + 36 * s, y + 16 * s), num_size, 0,
                     rl.Color(255, 255, 255, 255))
     rl.draw_text_ex(font, unit, rl.Vector2(x + 48 * s + nw, y + 78 * s), unit_size, 0,
+                    rl.Color(190, 220, 255, 255))
+
+  def _draw_cruise_badge(self, rect: rl.Rectangle) -> None:
+    """크루즈 목표 속도 표시 (오른쪽 아래): 설정 속도 km/h, 꺼져 있으면 흐리게."""
+    try:
+      cs = ui_state.sm["carState"]
+      # vCruiseCluster/vCruise는 km/h 단위 (계기판 표시값 우선)
+      target = float(getattr(cs, "vCruiseCluster", 0.0) or 0.0)
+      if target <= 0:
+        target = float(getattr(cs, "vCruise", 0.0) or 0.0)
+      enabled = bool(cs.cruiseState.enabled)
+    except Exception:
+      return
+    is_set = 0 < target < 255
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    font = gui_app.font(FontWeight.BOLD)
+    label, num, unit = "목표", (str(int(round(target))) if is_set else "--"), "km/h"
+    label_size, num_size, unit_size = int(44 * s), int(110 * s), int(48 * s)
+    lw = measure_text_cached(font, label, label_size).x
+    nw = measure_text_cached(font, num, num_size).x
+    uw = measure_text_cached(font, unit, unit_size).x
+    w, h = lw + nw + uw + 126 * s, 150 * s
+    x, y = rect.x + rect.width - w - 36 * s, rect.y + rect.height - h - 30 * s
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.32, 12,
+                              rl.Color(10, 14, 24, 190))
+    main = (140, 255, 190) if (is_set and enabled) else (170, 180, 195)
+    rl.draw_text_ex(font, label, rl.Vector2(x + 36 * s, y + 82 * s), label_size, 0,
+                    rl.Color(190, 220, 255, 255))
+    rl.draw_text_ex(font, num, rl.Vector2(x + 54 * s + lw, y + 16 * s), num_size, 0,
+                    rl.Color(*main, 255))
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 66 * s + lw + nw, y + 78 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
 
   def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
