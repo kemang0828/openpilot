@@ -211,6 +211,7 @@ class ForestImageSaver(MochiSaver):
     self._draw_traffic_badge(rect)
     self._draw_speed_badge(rect)
     self._draw_cruise_badge(rect)
+    self._draw_decel_reason_badge(rect, t)
     if expr == "engage":
       self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
     elif expr == "disengage":
@@ -309,6 +310,59 @@ class ForestImageSaver(MochiSaver):
                     rl.Color(*main, 255))
     rl.draw_text_ex(font, unit, rl.Vector2(x + 78 * s + lw + nw, y + 98 * s), unit_size, 0,
                     rl.Color(190, 220, 255, 255))
+
+  # 감속 이유(desiredSource) 한글 이름: 갑자기 속도가 낮아지는 이유 표시용
+  _DECEL_SOURCE_LABELS = {
+    "vturn": "커브", "route": "경로 턴", "turn": "턴", "atc": "턴",
+    "atc2": "다음 턴", "cam": "카메라", "section": "구간단속",
+    "bump": "방지턱", "road": "제한속도", "school": "어린이보호",
+    "hda": "순정 내비", "hda_section": "순정 구간", "hda_curve": "순정 커브",
+    "hda_ramp": "램프", "hda_atc": "순정 턴", "model": "모델",
+    "police": "경찰", "waze": "제보", "gas": "가속페달",
+  }
+
+  def _draw_decel_reason_badge(self, rect: rl.Rectangle, t: float) -> None:
+    """감속 이유 표시 (위쪽 가운데): 속도제어가 목표 속도를 낮추고 있을 때만
+    '감속 이유 커브 45 km/h'처럼 왜 느려지는지 보여준다.
+    값은 carrotMan.desiredSpeed/desiredSource(최종 감속 후보)와
+    vTurnSpeed(비전 커브 턴 속도, 부호=방향)에서 읽는다."""
+    try:
+      cm = ui_state.sm["carrotMan"]
+      desired = int(cm.desiredSpeed)
+      source = str(cm.desiredSource or "")
+      vturn = abs(int(cm.vTurnSpeed))
+      cs = ui_state.sm["carState"]
+      ego_kph = float(cs.vEgo) * 3.6
+      cruise_kph = float(getattr(cs, "vCruiseCluster", 0.0) or 0.0)
+    except Exception:
+      return
+    # 실제로 속도를 끌어내리고 있을 때만 표시 (목표보다 3km/h 이상 낮음)
+    ref = max(ego_kph, cruise_kph if 0 < cruise_kph < 255 else 0.0)
+    if not (0 < desired < 200 and desired < ref - 3):
+      # desired가 없어도 커브 턴 속도가 현재보다 한참 낮으면 그걸 보여준다
+      if 0 < vturn < 120 and vturn < ego_kph - 3:
+        desired, source = vturn, "vturn"
+      else:
+        return
+    label = self._DECEL_SOURCE_LABELS.get(source, source or "속도제어")
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    font = gui_app.font(FontWeight.BOLD)
+    head, num, unit = "감속 이유", label, f"{desired} km/h"
+    head_size, main_size = int(54 * s), int(92 * s)
+    hw = measure_text_cached(font, head, head_size).x
+    lw = measure_text_cached(font, num, main_size).x
+    uw = measure_text_cached(font, unit, main_size).x
+    w, h = hw + lw + uw + 180 * s, 150 * s
+    x, y = rect.x + (rect.width - w) / 2, rect.y + 30 * s
+    pulse = 0.75 + 0.25 * abs(math.sin(t * 2.5))
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.36, 12,
+                              rl.Color(24, 14, 10, int(205 * pulse)))
+    rl.draw_text_ex(font, head, rl.Vector2(x + 42 * s, y + 72 * s), head_size, 0,
+                    rl.Color(255, 190, 120, 255))
+    rl.draw_text_ex(font, num, rl.Vector2(x + 66 * s + hw, y + 26 * s), main_size, 0,
+                    rl.Color(255, 255, 255, 255))
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 90 * s + hw + lw, y + 26 * s), main_size, 0,
+                    rl.Color(255, 210, 130, 255))
 
   def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
     """AUTO START/STOP 네온 글자 맥동 (아래 가운데)."""
