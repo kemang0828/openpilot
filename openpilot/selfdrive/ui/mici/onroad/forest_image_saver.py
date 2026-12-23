@@ -58,6 +58,10 @@ class ForestImageSaver(MochiSaver):
     self._start_until = 0.0  # 출발 장면 유지 종료 시각
     self._was_stopped = False  # 정지 상태였는지 (출발 감지용 래치)
     self._prev_brake_hold = False  # 직전 오토홀드 상태 (해제 순간 감지용)
+    self._brake_hold_until = 0.0  # 오토홀드 신호 짧은 끊김 래치 (장면 깜빡임 방지)
+    self._traffic_until = 0.0  # 정지신호 인식 짧은 끊김 래치
+    self._traffic_state = 0  # 신호등 배지 마지막 상태 (배지 깜빡임 방지)
+    self._traffic_state_until = 0.0
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
 
@@ -108,7 +112,14 @@ class ForestImageSaver(MochiSaver):
     except Exception:
       pass
     # 모찌 로직을 먼저 돌려 인게이지/출발/오토홀드 상태 추적을 유지한다.
+    # 단, 모찌 판정과 지브리 판정이 다르면 매 프레임 서로 덮어써
+    # _expr_change_t가 계속 초기화되고(애니메이션 위상 리셋) 디버그 로그도
+    # 매 프레임 찍힌다. 정지 중 신호대기/오토홀드에서 특히 심해 화면이
+    # 깜빡여 보이므로, 최종 장면이 실제로 바뀔 때만 전환 시각을 갱신한다.
+    prev_expr = self._expr
+    prev_change_t = self._expr_change_t
     super()._select_expression(now)
+    mochi_expr = self._expr
     # 단, 모찌 우선순위에서는 신호대기(traffic)·오토홀드·전환 장면이
     # 깜빡이/차선변경보다 위라, 정지 중 깜빡이를 켜도 장면이 안 바뀐다.
     # 숲 그림에서는 비상등 > 차선변경 > 깜빡이가 그 장면들을 이기게 한다.
@@ -126,6 +137,7 @@ class ForestImageSaver(MochiSaver):
       gas = bool(cs.gasPressed)
       gear_drive = cs.gearShifter in (car.CarState.GearShifter.drive,
                                        car.CarState.GearShifter.low)
+      traffic_state = int(ui_state.sm["longitudinalPlan"].trafficState)
     except Exception:
       left = right = False
       brake_hold = False
@@ -133,6 +145,14 @@ class ForestImageSaver(MochiSaver):
       stopped = False
       gas = False
       gear_drive = False
+      traffic_state = 0
+    # 정지 중 오토홀드/정지신호 신호가 짧게 끊겼다 붙으면 장면이
+    # traffic<->autohold<->driving으로 오가며 깜빡인다. 1.2초 래치로 흡수한다.
+    if brake_hold and stopped:
+      self._brake_hold_until = now + 1.2
+    if traffic_state == 1 and stopped:
+      self._traffic_until = now + 1.2
+    effective_hold = brake_hold or now < self._brake_hold_until
     # 깜빡이 신호는 램프 점멸을 따라 꺼지는 구간이 있어 1.6초 래치한다.
     if left:
       self._blink_until["blink_left"] = now + 1.6
@@ -226,24 +246,32 @@ class ForestImageSaver(MochiSaver):
       # 숲 그림에서는 오토홀드가 신호대기를 이기게 한다. 단, 인게이지/해제/
       # 출발 전환 장면(AUTO START/STOP)은 잠깐 먼저 보여준다.
       if self._transient[0] and now < self._transient[1]:
-        if self._expr in ("traffic", "autohold"):
+        if mochi_expr in ("traffic", "autohold"):
           expr = self._transient[0]
-      elif stopped and not gas and (brake_hold or now < self._hold_until):
+      elif stopped and not gas and (effective_hold or now < self._hold_until):
         # 오토홀드 추정은 정지 중에만 쓴다. 출발 뒤에도 _hold_until이
         # 남아 있으면 움직이는 중에 오토홀드 장면이 다시 끼어 보인다.
         expr = "autohold"
-      elif self._expr == "autohold" and (gas or not stopped):
+      elif stopped and not gas and now < self._traffic_until:
+        # 정지신호 인식이 짧게 끊겨도 신호대기 장면을 유지한다.
+        expr = "traffic"
+      elif mochi_expr == "autohold" and (gas or not stopped):
         # 모찌 로직이 이미 오토홀드로 정해 둔 경우에도, 가속 중이거나
         # 움직이기 시작했으면 오토홀드 장면을 남기지 않는다.
         expr = "driving"
-    if expr is not None and expr != self._expr:
-      self._expr = expr
+    final_expr = expr if expr is not None else mochi_expr
+    if final_expr != prev_expr:
+      self._expr = final_expr
       self._expr_change_t = rl.get_time()
       try:
         with open("/tmp/forest-debug.log", "a") as f:
-          f.write(f"{time.strftime('%H:%M:%S')} expr={expr} L={left} R={right} hold={brake_hold} gas={gas} v={v_ego:.2f}\n")
+          f.write(f"{time.strftime('%H:%M:%S')} expr={final_expr} mochi={mochi_expr} L={left} R={right} hold={brake_hold} gas={gas} v={v_ego:.2f}\n")
       except Exception:
         pass
+    else:
+      # 최종 장면이 그대로면 모찌 판정이 초기화한 전환 시각을 되돌린다.
+      self._expr = final_expr
+      self._expr_change_t = prev_change_t
 
   def _draw_face(self, rect: rl.Rectangle, t: float) -> None:
     expr = self._expr
@@ -324,6 +352,13 @@ class ForestImageSaver(MochiSaver):
       state = int(ui_state.sm["longitudinalPlan"].trafficState)
     except Exception:
       state = 0
+    # 인식값이 짧게 0으로 끊기면 배지가 깜빡이므로 마지막 상태를 1.2초 유지한다.
+    now = rl.get_time()
+    if state != 0:
+      self._traffic_state = state
+      self._traffic_state_until = now + 1.2
+    elif now < self._traffic_state_until:
+      state = self._traffic_state
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     w, h = 116 * s, 284 * s
     x, y = rect.x + rect.width - w - 36 * s, rect.y + 30 * s
