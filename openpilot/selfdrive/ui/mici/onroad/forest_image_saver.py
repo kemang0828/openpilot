@@ -62,8 +62,27 @@ class ForestImageSaver(MochiSaver):
     self._traffic_until = 0.0  # 정지신호 인식 짧은 끊김 래치
     self._traffic_state = 0  # 신호등 배지 마지막 상태 (배지 깜빡임 방지)
     self._traffic_state_until = 0.0
+    self._hidden_until = 0.0  # 터치로 잠깐 숨긴 뒤 다시 뜨는 시각
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
+
+  def handle_mouse_event(self, ev) -> None:
+    # 지브리 화면을 터치하면 주행 화면을 잠깐(10초) 보여주고 다시 돌아온다.
+    # 모찌 기본 동작(터치하면 이번 운전 내내 안 뜸)이면 한 번 잘못 눌러도
+    # 주행 중 내내 아무 장면도 안 나와 고장으로 보인다.
+    if self.active and ev.left_pressed:
+      self._hidden_until = time.monotonic() + 10.0
+    super().handle_mouse_event(ev)
+
+  def update(self) -> None:
+    super().update()
+    # 켜져 있고 주행 중이면, 터치로 숨긴 10초가 지난 뒤에는
+    # 주행 장면을 포함해 항상 다시 표시한다.
+    if self.enabled and ui_state.started and not self.active \
+        and time.monotonic() >= self._hidden_until:
+      self.active = True
+      self._dismissed = False
+      self._auto_started = True
 
   def _preconvert(self) -> None:
     for scene in SCENE_FILES.values():
