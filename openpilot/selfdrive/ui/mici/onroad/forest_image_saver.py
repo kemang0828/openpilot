@@ -9,6 +9,7 @@
 """
 import base64
 import math
+import threading
 from pathlib import Path
 
 import pyray as rl
@@ -49,6 +50,25 @@ class ForestImageSaver(MochiSaver):
     super().__init__()
     self._textures: dict[str, rl.Texture] = {}
     self._hazard_until = 0.0  # 비상등(좌+우 동시) 래치 종료 시각
+    self._blink_until = {"blink_left": 0.0, "blink_right": 0.0}
+    self._both_since = None
+    # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
+    threading.Thread(target=self._preconvert, daemon=True).start()
+
+  def _preconvert(self) -> None:
+    for scene in SCENE_FILES.values():
+      try:
+        name = scene.split("/")[-1]
+        _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        jpg = _CACHE_DIR / name
+        if not jpg.exists() or jpg.stat().st_size == 0:
+          jpg.write_bytes(base64.b64decode((_ASSET_DIR / (name + ".b64")).read_bytes()))
+        png = jpg.with_suffix(".png")
+        if not png.exists() or png.stat().st_size == 0:
+          from PIL import Image
+          Image.open(jpg).convert("RGB").save(png)
+      except Exception:
+        pass
 
   def _texture(self, expr: str, w: int, h: int) -> rl.Texture:
     if expr not in self._textures:
@@ -67,20 +87,58 @@ class ForestImageSaver(MochiSaver):
     return self._textures[expr]
 
   def _select_expression(self, now: float) -> None:
-    # 비상등: 전용 필드가 없어 좌+우 깜빡이 동시를 1.5초 래치해 점멸 구간에도 유지
+    # 모찌 로직을 먼저 돌려 인게이지/출발/오토홀드 상태 추적을 유지한다.
+    super()._select_expression(now)
+    # 단, 모찌 우선순위에서는 신호대기(traffic)·오토홀드·전환 장면이
+    # 깜빡이/차선변경보다 위라, 정지 중 깜빡이를 켜도 장면이 안 바뀐다.
+    # 숲 그림에서는 비상등 > 차선변경 > 깜빡이가 그 장면들을 이기게 한다.
+    # (긴급제동/급감속/급가속/후진은 그대로 우선)
+    if self._expr in ("emergency", "decel", "accel", "reverse"):
+      return
     try:
       cs = ui_state.sm["carState"]
-      both = bool(cs.leftBlinker) and bool(cs.rightBlinker)
+      left, right = bool(cs.leftBlinker), bool(cs.rightBlinker)
     except Exception:
-      both = False
-    if both:
-      self._hazard_until = now + 1.5
+      left = right = False
+    # 깜빡이 신호는 램프 점멸을 따라 꺼지는 구간이 있어 1.6초 래치한다.
+    if left:
+      self._blink_until["blink_left"] = now + 1.6
+    if right:
+      self._blink_until["blink_right"] = now + 1.6
+    if left and right:
+      # 방향 전환 직후에도 양쪽이 잠깐 겹치므로 0.7초 이상 동시일 때만 비상등
+      if self._both_since is None:
+        self._both_since = now
+      elif now - self._both_since > 0.7:
+        self._hazard_until = now + 1.6
+    else:
+      self._both_since = None
+    expr = None
     if now < self._hazard_until:
-      if self._expr != "hazard":
-        self._expr = "hazard"
-        self._expr_change_t = rl.get_time()
-      return
-    super()._select_expression(now)
+      expr = "hazard"
+    else:
+      try:
+        desire = int(ui_state.sm["lateralPlan"].desire)  # Desire: turnLeft1 turnRight2 laneChangeLeft3 laneChangeRight4
+      except Exception:
+        desire = 0
+      if desire == 3:
+        expr = "lane_left"
+      elif desire == 4:
+        expr = "lane_right"
+      elif desire == 1:
+        expr = "blink_left"
+      elif desire == 2:
+        expr = "blink_right"
+      elif now < self._blink_until["blink_left"] and now < self._blink_until["blink_right"]:
+        # 방향 전환 직후 양쪽 래치가 겹치면 더 최근 쪽을 쓴다
+        expr = "blink_left" if self._blink_until["blink_left"] >= self._blink_until["blink_right"] else "blink_right"
+      elif now < self._blink_until["blink_left"]:
+        expr = "blink_left"
+      elif now < self._blink_until["blink_right"]:
+        expr = "blink_right"
+    if expr is not None and expr != self._expr:
+      self._expr = expr
+      self._expr_change_t = rl.get_time()
 
   def _draw_face(self, rect: rl.Rectangle, t: float) -> None:
     expr = self._expr
