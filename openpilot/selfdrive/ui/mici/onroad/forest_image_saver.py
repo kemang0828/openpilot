@@ -46,6 +46,10 @@ SCENE_FILES = {
 BOUNCE_EXPRS = {"blink_left", "blink_right", "lane_left", "lane_right", "hazard"}
 ZOOM_EXPRS = {"accel", "decel", "emergency"}  # 고양이버스 정면 등장 확대
 
+# 네비 신호 표시 색 (C안: 글씨 주황 (255,140,0), 테두리 초록 (0,255,120))
+NAVI_BADGE_RGB = (255, 140, 0)
+NAVI_BORDER_RGB = (0, 255, 120)
+
 
 class ForestImageSaver(MochiSaver):
   def __init__(self):
@@ -321,6 +325,7 @@ class ForestImageSaver(MochiSaver):
     if expr in ("lane_left", "lane_right"):
       self._draw_flutter_leaves(rect, t, -1 if expr == "lane_left" else 1)
     self._draw_egpu_badge(rect, t)
+    self._draw_navi_badge(rect)
     self._draw_traffic_badge(rect)
     self._draw_speed_badge(rect)
     self._draw_cruise_badge(rect)
@@ -362,6 +367,55 @@ class ForestImageSaver(MochiSaver):
                               rl.Color(10, 14, 24, 190))
     rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(25 * s), rl.Color(*rgb, 255))
     rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(37 * s), rl.Color(*rgb, 70))
+    rl.draw_text_ex(font, label, rl.Vector2(x + 94 * s, y + 15 * s), size, 0,
+                    rl.Color(*rgb, 255))
+
+  def _draw_navi_badge(self, rect: rl.Rectangle) -> None:
+    """네비 신호 표시 (오른쪽 위 신호등 배지 바로 왼쪽): 'Navi' 글자와 색으로 보여준다.
+
+    판정은 기본 화면 HUD의 NAVI 배지와 같은 기준을 쓴다
+    (hud_renderer.py / deceleration_source.external_navigation_connected):
+    - 새 방식: carrotNavi 메시지가 살아 있고(alive: 2Hz 서비스라 마지막 수신 5초 이내)
+      유효하며 connected=True
+    - 옛 방식(UDP 7713): carrotMan.remote에 접속한 폰 주소가 들어 있음
+    둘 중 하나라도 참이면 주황 'Navi' 배지와 화면 전체를 감싸는
+    초록 테두리를 표시하고, 아니면 아무것도 그리지 않는다.
+    """
+    connected = False
+    try:
+      sm = ui_state.sm
+      carrot_navi_connected = bool(
+        sm.alive["carrotNavi"]
+        and sm.valid["carrotNavi"]
+        and getattr(sm["carrotNavi"], "connected", False)
+      )
+      legacy_connected = bool(str(getattr(sm["carrotMan"], "remote", "") or "").strip())
+      connected = carrot_navi_connected or legacy_connected
+    except Exception:
+      connected = False
+    if not connected:
+      return
+    rgb = NAVI_BADGE_RGB
+    label = "Navi"
+    s = min(rect.width / 2160.0, rect.height / 1080.0)
+    # 화면 전체를 감싸는 초록 테두리. 배지들은 가장자리에서 30*s 이상
+    # 떨어져 있어, 이 굵기(14*s)로는 속도/신호등 등 기존 배지를 가리지 않는다.
+    border = max(6.0, 14 * s)
+    rl.draw_rectangle_lines_ex(
+      rl.Rectangle(rect.x + border / 2, rect.y + border / 2,
+                   rect.width - border, rect.height - border),
+      border, rl.Color(*NAVI_BORDER_RGB, 255))
+    font = gui_app.font(FontWeight.BOLD)
+    size = int(68 * s)
+    tw = measure_text_cached(font, label, size).x
+    badge_w = tw + 132 * s
+    # 신호등 배지(x = 오른쪽 끝 - 144 - 36, y = 30) 바로 왼쪽에 20 간격으로 붙인다
+    traffic_x = rect.x + rect.width - 144 * s - 36 * s
+    x, y = traffic_x - 20 * s - badge_w, rect.y + 30 * s
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, badge_w, 104 * s), 0.5, 12,
+                              rl.Color(10, 14, 24, 190))
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(37 * s), rl.Color(*rgb, 70))
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(25 * s), rl.Color(*rgb, 255))
     rl.draw_text_ex(font, label, rl.Vector2(x + 94 * s, y + 15 * s), size, 0,
                     rl.Color(*rgb, 255))
 
