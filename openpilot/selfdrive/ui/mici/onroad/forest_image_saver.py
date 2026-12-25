@@ -515,7 +515,7 @@ class ForestImageSaver(MochiSaver):
 
   def _draw_decel_reason_badge(self, rect: rl.Rectangle, t: float) -> None:
     """감속 이유 표시 (위쪽 가운데): 속도제어가 목표 속도를 낮추고 있을 때만
-    '감속 이유 커브 45 km/h'처럼 왜 느려지는지 보여준다.
+    '커브 45 km/h'처럼 왜 느려지는지 보여준다.
     값은 carrotMan.desiredSpeed/desiredSource(최종 감속 후보)와
     vTurnSpeed(비전 커브 턴 속도, 부호=방향)에서 읽는다."""
     try:
@@ -539,22 +539,22 @@ class ForestImageSaver(MochiSaver):
     label = self._DECEL_SOURCE_LABELS.get(source, source or "속도제어")
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
-    head, num, unit = "감속 이유", label, f"{desired} km/h"
-    head_size, main_size = int(54 * s), int(92 * s)
-    hw = measure_text_cached(font, head, head_size).x
-    lw = measure_text_cached(font, num, main_size).x
+    reason, num, unit = label, f"{desired}", "km/h"
+    main_size = int(128 * s)
+    lw = measure_text_cached(font, reason, main_size).x
+    nw = measure_text_cached(font, num, main_size).x
     uw = measure_text_cached(font, unit, main_size).x
-    w, h = hw + lw + uw + 180 * s, 150 * s
+    w, h = lw + nw + uw + 190 * s, 190 * s
     x, y = rect.x + (rect.width - w) / 2, rect.y + 30 * s
     pulse = 0.75 + 0.25 * abs(math.sin(t * 2.5))
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.36, 12,
                               rl.Color(24, 14, 10, int(205 * pulse)))
-    rl.draw_text_ex(font, head, rl.Vector2(x + 42 * s, y + 72 * s), head_size, 0,
-                    rl.Color(255, 190, 120, 255))
-    rl.draw_text_ex(font, num, rl.Vector2(x + 66 * s + hw, y + 26 * s), main_size, 0,
-                    rl.Color(255, 255, 255, 255))
-    rl.draw_text_ex(font, unit, rl.Vector2(x + 90 * s + hw + lw, y + 26 * s), main_size, 0,
-                    rl.Color(255, 210, 130, 255))
+    rl.draw_text_ex(font, reason, rl.Vector2(x + 50 * s, y + 28 * s), main_size, 0,
+                    rl.Color(255, 220, 80, 255))
+    rl.draw_text_ex(font, num, rl.Vector2(x + 80 * s + lw, y + 28 * s), main_size, 0,
+                    rl.Color(255, 150, 40, 255))
+    rl.draw_text_ex(font, unit, rl.Vector2(x + 110 * s + lw + nw, y + 28 * s), main_size, 0,
+                    rl.Color(120, 230, 255, 255))
 
   def _draw_neon_text(self, rect: rl.Rectangle, text: str, rgb, t: float) -> None:
     """AUTO START/STOP 네온 글자 맥동 (아래 가운데)."""
