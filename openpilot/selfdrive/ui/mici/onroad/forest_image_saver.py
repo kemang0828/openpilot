@@ -44,6 +44,16 @@ SCENE_FILES = {
   "hazard": "forest/scene-hazard.jpg",
 }
 BOUNCE_EXPRS = {"blink_left", "blink_right", "lane_left", "lane_right", "hazard"}
+
+# 주행 장면 걷기 모션: 세 마리를 타원형으로 오려 낸 스프라이트가
+# 배경판 위에서 크게 좌우로 왔다 갔다 하며 통통 뛰듯 걷는다 (4초 반복).
+# 좌표는 주행 그림 기준 비율 (x0, y0, x1, y1): 파란 아이, 큰 아이+우산, 흰 아이.
+WALK_BOXES = [
+  (0.175, 0.405, 0.330, 0.705),
+  (0.300, 0.150, 0.620, 0.715),
+  (0.828, 0.700, 0.910, 0.875),
+]
+WALK_ASSET_VERSION = "walk-v1"  # 생성 방식이 바뀌면 올려서 캐시를 새로 만든다
 ZOOM_EXPRS = {"accel", "decel", "emergency"}  # 고양이버스 정면 등장 확대
 
 # 네비 신호 표시 색 (C안: 글씨 주황 (255,140,0), 테두리 초록 (0,255,120))
@@ -67,6 +77,8 @@ class ForestImageSaver(MochiSaver):
     self._traffic_state = 0  # 신호등 배지 마지막 상태 (배지 깜빡임 방지)
     self._traffic_state_until = 0.0
     self._hidden_until = 0.0  # 터치로 잠깐 숨긴 뒤 다시 뜨는 시각
+    self._walk_textures = None  # (rect 크기, 배경판 텍스처, 스프라이트 텍스처들)
+    self._stopped_since = None  # 정지 시작 시각 (정지 장면 폴백용)
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
 
@@ -102,6 +114,60 @@ class ForestImageSaver(MochiSaver):
           Image.open(jpg).convert("RGB").save(png)
       except Exception:
         pass
+    self._make_walk_assets()
+
+  def _walk_asset_paths(self):
+    plate = _CACHE_DIR / f"scene-driving-{WALK_ASSET_VERSION}-plate.png"
+    sprites = [_CACHE_DIR / f"scene-driving-{WALK_ASSET_VERSION}-sprite{i}.png"
+               for i in range(len(WALK_BOXES))]
+    return plate, sprites
+
+  def _make_walk_assets(self) -> None:
+    """주행 그림에서 배경판(세 마리를 지운 그림)과 스프라이트 3장을 만든다.
+
+    배경판은 세 마리 자리를 오른쪽 숲·산 텍스처로 덮어 어둡게 깔고
+    벤치 상판을 다시 그린다. 스프라이트는 타원형으로 오려 가장자리를
+    흐리게 한 RGBA PNG다. 결과는 /tmp 캐시에 두고 다음부터 재사용한다.
+    """
+    try:
+      plate_path, sprite_paths = self._walk_asset_paths()
+      if all(q.exists() and q.stat().st_size > 0 for q in [plate_path, *sprite_paths]):
+        return
+      _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+      jpg = _CACHE_DIR / "scene-driving.jpg"
+      if not jpg.exists() or jpg.stat().st_size == 0:
+        jpg.write_bytes(base64.b64decode((_ASSET_DIR / "scene-driving.jpg.b64").read_bytes()))
+      import numpy as np
+      from PIL import Image, ImageDraw, ImageFilter
+      src = Image.open(jpg).convert("RGB")
+      w, h = src.size
+      mask = Image.new("L", (w, h), 0)
+      draw = ImageDraw.Draw(mask)
+      for x0, y0, x1, y1 in WALK_BOXES:
+        draw.ellipse([x0 * w, y0 * h, x1 * w, y1 * h], fill=255)
+      arr = np.array(src).astype(np.float32)
+      yy, xx = np.mgrid[0:h, 0:w]
+      sx = ((xx * 0.85 + 780) % w).astype(int)
+      sy = np.clip(yy * 0.75 + 30, 0, h - 1).astype(int)
+      tex = arr[sy, sx] * 0.62
+      white_area = xx > 0.80 * w
+      tex[white_area] = arr[np.clip(yy - 110, 0, h - 1), xx][white_area] * 0.9
+      plate_tex = Image.fromarray(tex.astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))
+      plate = Image.composite(plate_tex, src, mask.filter(ImageFilter.GaussianBlur(10)))
+      bench = ImageDraw.Draw(plate, "RGBA")
+      bench.rectangle([0.115 * w, 0.672 * h, 0.595 * w, 0.698 * h], fill=(66, 46, 30, 235))
+      bench.rectangle([0.115 * w, 0.672 * h, 0.595 * w, 0.679 * h], fill=(104, 76, 48, 235))
+      plate.save(plate_path)
+      for (x0, y0, x1, y1), sprite_path in zip(WALK_BOXES, sprite_paths):
+        box = (int(x0 * w), int(y0 * h), int(x1 * w), int(y1 * h))
+        sprite = src.crop(box).convert("RGBA")
+        alpha = Image.new("L", sprite.size, 0)
+        ImageDraw.Draw(alpha).ellipse(
+          [2, 2, sprite.size[0] - 3, sprite.size[1] - 3], fill=255)
+        sprite.putalpha(alpha.filter(ImageFilter.GaussianBlur(5)))
+        sprite.save(sprite_path)
+    except Exception:
+      pass
 
   def _texture(self, expr: str, w: int, h: int) -> rl.Texture:
     if expr not in self._textures:
@@ -176,6 +242,12 @@ class ForestImageSaver(MochiSaver):
     if traffic_state == 1 and stopped:
       self._traffic_until = now + 1.2
     effective_hold = brake_hold or now < self._brake_hold_until
+    if stopped:
+      if self._stopped_since is None:
+        self._stopped_since = now
+    else:
+      self._stopped_since = None
+    stopped_long = self._stopped_since is not None and now - self._stopped_since >= 1.0
     # 깜빡이 신호는 램프 점멸을 따라 꺼지는 구간이 있어 1.6초 래치한다.
     if left:
       self._blink_until["blink_left"] = now + 1.6
@@ -278,6 +350,11 @@ class ForestImageSaver(MochiSaver):
       elif stopped and not gas and now < self._traffic_until:
         # 정지신호 인식이 짧게 끊겨도 신호대기 장면을 유지한다.
         expr = "traffic"
+      elif stopped_long and not gas and gear_drive:
+        # 오토홀드도 정지신호 인식도 없이 그냥 서 있으면(발 브레이크 정지 등)
+        # 주행 장면이 그대로 남아 정지 표시가 안 되는 것처럼 보인다.
+        # 1초 이상 서 있으면 신호대기 장면을 정지 장면으로 보여준다.
+        expr = "traffic"
       elif mochi_expr == "autohold" and (gas or not stopped):
         # 모찌 로직이 이미 오토홀드로 정해 둔 경우에도, 가속 중이거나
         # 움직이기 시작했으면 오토홀드 장면을 남기지 않는다.
@@ -288,7 +365,7 @@ class ForestImageSaver(MochiSaver):
       self._expr_change_t = rl.get_time()
       try:
         with open("/tmp/forest-debug.log", "a") as f:
-          f.write(f"{time.strftime('%H:%M:%S')} expr={final_expr} mochi={mochi_expr} L={left} R={right} hold={brake_hold} gas={gas} v={v_ego:.2f}\n")
+          f.write(f"{time.strftime('%H:%M:%S')} expr={final_expr} mochi={mochi_expr} L={left} R={right} hold={brake_hold} gas={gas} v={v_ego:.2f} stopped={stopped} traffic_state={traffic_state}\n")
       except Exception:
         pass
     else:
@@ -296,14 +373,93 @@ class ForestImageSaver(MochiSaver):
       self._expr = final_expr
       self._expr_change_t = prev_change_t
 
+  def _draw_driving_walk(self, rect: rl.Rectangle, t: float) -> bool:
+    """주행 장면: 세 마리가 크게 좌우로 걸으며 통통 뛰는 모션 (4초 반복).
+
+    배경판·스프라이트가 아직 준비되지 않았으면 False를 돌려
+    원래 주행 그림을 그대로 그리게 한다.
+    """
+    try:
+      plate_path, sprite_paths = self._walk_asset_paths()
+      if not all(q.exists() and q.stat().st_size > 0 for q in [plate_path, *sprite_paths]):
+        return False
+      size = (int(rect.width), int(rect.height))
+      if self._walk_textures is None or self._walk_textures[0] != size:
+        plate_tex = gui_app.texture(str(plate_path), size[0], size[1],
+                                    keep_aspect_ratio=False)
+        sprite_texs = [
+          gui_app.texture(str(q), max(1, int((x1 - x0) * rect.width)),
+                          max(1, int((y1 - y0) * rect.height)),
+                          keep_aspect_ratio=False)
+          for q, (x0, y0, x1, y1) in zip(sprite_paths, WALK_BOXES)
+        ]
+        self._walk_textures = (size, plate_tex, sprite_texs)
+      _, plate_tex, sprite_texs = self._walk_textures
+      src = rl.Rectangle(0, 0, float(plate_tex.width), float(plate_tex.height))
+      dst = rl.Rectangle(rect.x, rect.y, rect.width, rect.height)
+      rl.draw_texture_pro(plate_tex, src, dst, rl.Vector2(0, 0), 0.0, rl.WHITE)
+      # 왼쪽으로 갔다가 오른쪽으로 돌아오는 큰 좌우 이동
+      dx = -math.sin(2 * math.pi * t / 4.0) * rect.width * 0.105
+      for i, ((x0, y0, x1, y1), tex) in enumerate(zip(WALK_BOXES, sprite_texs)):
+        step = t * 2.2 + i * 0.35  # 마리마다 위상을 살짝 어긋나게
+        dy = -abs(math.sin(math.pi * step)) * rect.height * 0.045
+        rotation = math.sin(2 * math.pi * step) * 3.0  # 걷는 몸 흔들림
+        dw, dh = (x1 - x0) * rect.width, (y1 - y0) * rect.height
+        cx = rect.x + (x0 + x1) / 2 * rect.width + dx
+        cy = rect.y + (y0 + y1) / 2 * rect.height + dy
+        rl.draw_texture_pro(
+          tex,
+          rl.Rectangle(0, 0, float(tex.width), float(tex.height)),
+          rl.Rectangle(cx, cy, dw, dh),
+          rl.Vector2(dw / 2, dh / 2), rotation, rl.WHITE)
+      return True
+    except Exception:
+      return False
+
   def _draw_face(self, rect: rl.Rectangle, t: float) -> None:
     expr = self._expr
+    if expr == "driving" and self._draw_driving_walk(rect, t):
+      self._draw_overlays(rect, t, expr)
+      return
     tex = self._texture(expr, int(rect.width), int(rect.height))
     bounce = abs(math.sin(t * 6.0)) * 18.0 if expr in BOUNCE_EXPRS else 0.0
     age = t - self._expr_change_t
     scale = 1.0
+    dx = dy = 0.0
     if expr in ZOOM_EXPRS:
       scale = 0.82 + 0.18 * min(age / 0.6, 1.0)
+    # 상황별 움직임: 그림 전체를 살짝 움직여 장면마다 느낌을 다르게 한다.
+    if expr == "accel":
+      # 고양이버스가 앞으로 달려오는 듯 커졌다 작아지며 통통 튄다
+      scale *= 1.0 + 0.035 * math.sin(t * 6.0)
+      dy = -abs(math.sin(t * 6.0)) * rect.height * 0.020
+    elif expr == "decel":
+      # 브레이크를 밟은 듯 앞으로 쏠렸다 돌아온다
+      scale *= 1.0 + 0.020 * math.sin(t * 4.0)
+      dy = abs(math.sin(t * 4.0)) * rect.height * 0.012
+    elif expr == "emergency":
+      # 긴급제동: 화면이 짧게 떨린다
+      dx = math.sin(t * 42.0) * rect.width * 0.006
+      dy = math.cos(t * 37.0) * rect.height * 0.008
+      scale *= 1.03
+    elif expr in ("lane_left", "lane_right"):
+      # 차선변경 방향으로 그림이 흘렀다 돌아온다 (나뭇잎은 오버레이)
+      direction = -1 if expr == "lane_left" else 1
+      dx = direction * math.sin(min(age / 1.6, 1.0) * math.pi) * rect.width * 0.030
+      scale = max(scale, 1.05)
+    elif expr == "start":
+      # 출발: 해가 떠오르듯 그림이 천천히 올라온다
+      dy = (1.0 - min(age / 2.0, 1.0)) * rect.height * 0.030
+      scale *= 1.0 + 0.015 * math.sin(t * 2.0)
+    elif expr == "reverse":
+      # 후진: 뒤로 물러나는 듯 좌우로 흔들리며 살짝 작아진다
+      dx = math.sin(t * 3.0) * rect.width * 0.012
+      scale *= 0.99 + 0.01 * math.sin(t * 3.0)
+    elif expr in ("traffic", "autohold"):
+      # 신호대기/오토홀드: 거의 멈춘 채 숨 쉬듯 아주 살짝만 움직인다
+      scale *= 1.0 + 0.006 * math.sin(t * 1.6)
+    elif expr in ("engage", "disengage"):
+      scale *= 1.0 + 0.012 * math.sin(t * 3.0)
     rotation = 0.0
     if expr in ("blink_left", "blink_right"):
       # 우산 기울기: 화면 전체를 깜빡이 방향으로 살짝 회전 (밝을수록 더 기욺)
@@ -312,9 +468,14 @@ class ForestImageSaver(MochiSaver):
       a = 0.16 + 0.84 * (s ** 0.6)
       rotation = direction * (1.2 + 2.6 * a)  # raylib 회전각: 시계 방향 양수
       scale = max(scale, 1.06)  # 회전 시 검은 모서리 방지
+    elif expr == "reverse":
+      rotation = math.sin(t * 3.0) * 1.2
+    elif expr == "decel":
+      rotation = math.sin(t * 4.0) * 0.6
     dw, dh = rect.width * scale, rect.height * scale
     origin = rl.Vector2(dw / 2, dh * 0.92)
-    dst = rl.Rectangle(rect.x + rect.width / 2, rect.y + rect.height * 0.92 - bounce, dw, dh)
+    dst = rl.Rectangle(rect.x + rect.width / 2 + dx,
+                       rect.y + rect.height * 0.92 - bounce + dy, dw, dh)
     src = rl.Rectangle(0, 0, float(tex.width), float(tex.height))
     rl.draw_texture_pro(tex, src, dst, origin, rotation, rl.WHITE)
     self._draw_overlays(rect, t, expr)
@@ -324,6 +485,27 @@ class ForestImageSaver(MochiSaver):
       self._draw_umbrella_blinker(rect, t, -1 if expr == "blink_left" else 1)
     if expr in ("lane_left", "lane_right"):
       self._draw_flutter_leaves(rect, t, -1 if expr == "lane_left" else 1)
+    if expr == "accel":
+      self._draw_speed_lines(rect, t, (255, 230, 170))
+    elif expr == "decel":
+      self._draw_speed_lines(rect, t, (255, 170, 120))
+    elif expr == "emergency":
+      self._draw_flash_border(rect, t, (255, 50, 50))
+    elif expr == "hazard":
+      self._draw_flash_border(rect, t, (255, 150, 40))
+      self._draw_sparkles(rect, t)
+    elif expr == "traffic":
+      # 오른쪽 신호등 자리에서 빨간 빛이 맥동한다
+      self._draw_glow(rect, 0.945, 0.300, 0.055, (255, 45, 45), t)
+    elif expr == "autohold":
+      # 왼쪽 AUTO HOLD 표지판 자리에서 빨간 빛이 맥동한다
+      self._draw_glow(rect, 0.092, 0.270, 0.075, (255, 60, 60), t)
+    elif expr == "start":
+      self._draw_sparkles(rect, t, warm=True)
+    elif expr == "engage":
+      self._draw_pulse_ring(rect, t, (60, 255, 140), expand=True)
+    elif expr == "disengage":
+      self._draw_pulse_ring(rect, t, (255, 70, 70), expand=False)
     self._draw_egpu_badge(rect, t)
     self._draw_navi_badge(rect)
     self._draw_traffic_badge(rect)
@@ -346,6 +528,70 @@ class ForestImageSaver(MochiSaver):
       self._draw_neon_text(rect, "AUTO START", (60, 255, 140), t)
     elif expr == "disengage":
       self._draw_neon_text(rect, "AUTO STOP", (255, 70, 70), t)
+
+  def _draw_glow(self, rect: rl.Rectangle, fx: float, fy: float, fr: float,
+                 rgb, t: float) -> None:
+    """지정한 자리에서 빛이 맥동하는 글로우."""
+    pulse = 0.65 + 0.35 * math.sin(t * 3.2)
+    cx, cy = rect.x + rect.width * fx, rect.y + rect.height * fy
+    r = rect.width * fr * pulse
+    for grow, alpha in [(1.6, 36), (1.25, 60), (1.0, 90)]:
+      rl.draw_circle(int(cx), int(cy), int(r * grow), rl.Color(*rgb, alpha))
+
+  def _draw_flash_border(self, rect: rl.Rectangle, t: float, rgb) -> None:
+    """화면 가장자리가 깜빡이는 테두리 (긴급제동/비상등)."""
+    pulse = 0.45 + 0.55 * abs(math.sin(t * 5.0))
+    border = max(8.0, rect.width * 0.010)
+    rl.draw_rectangle_lines_ex(
+      rl.Rectangle(rect.x + border / 2, rect.y + border / 2,
+                   rect.width - border, rect.height - border),
+      border, rl.Color(*rgb, int(230 * pulse)))
+
+  def _draw_speed_lines(self, rect: rl.Rectangle, t: float, rgb) -> None:
+    """양옆에서 가운데로 흘러가는 속도선 (급가속/급감속)."""
+    w, h = rect.width, rect.height
+    for i in range(14):
+      seed = i / 14
+      prog = (seed + t * 0.9) % 1.0
+      y = rect.y + h * (0.12 + 0.76 * ((i * 37 % 14) / 14))
+      length = w * (0.05 + 0.10 * prog)
+      alpha = int(170 * (1.0 - prog))
+      for side in (0, 1):
+        x = rect.x + (prog * w * 0.42 if side == 0 else w - prog * w * 0.42)
+        x2 = x + (length if side == 0 else -length)
+        rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x2, y),
+                        max(3.0, h * 0.006), rl.Color(*rgb, alpha))
+
+  def _draw_sparkles(self, rect: rl.Rectangle, t: float, warm: bool = False) -> None:
+    """먼지인형처럼 반짝이는 작은 빛점들 (비상등/출발)."""
+    colors = [(255, 220, 150), (170, 230, 255), (255, 180, 220), (190, 255, 200)]
+    if warm:
+      colors = [(255, 230, 160), (255, 200, 120), (255, 245, 200)]
+    w, h = rect.width, rect.height
+    for i in range(26):
+      fx = ((i * 53) % 97) / 97
+      fy = 0.15 + 0.70 * (((i * 31) % 89) / 89)
+      twinkle = 0.5 + 0.5 * math.sin(t * 4.0 + i * 1.7)
+      if twinkle < 0.25:
+        continue
+      x = rect.x + w * fx + math.sin(t * 1.3 + i) * w * 0.008
+      y = rect.y + h * fy - ((t * 0.02 + i * 0.037) % 0.08) * h
+      r = max(3.0, w * 0.0045 * twinkle)
+      rgb = colors[i % len(colors)]
+      rl.draw_circle(int(x), int(y), int(r * 2.2), rl.Color(*rgb, int(70 * twinkle)))
+      rl.draw_circle(int(x), int(y), int(r), rl.Color(*rgb, int(235 * twinkle)))
+
+  def _draw_pulse_ring(self, rect: rl.Rectangle, t: float, rgb,
+                       expand: bool) -> None:
+    """가운데에서 퍼지거나 모이는 네온 링 (AUTO START/STOP)."""
+    prog = (t * 0.55) % 1.0
+    if not expand:
+      prog = 1.0 - prog
+    cx, cy = rect.x + rect.width / 2, rect.y + rect.height * 0.52
+    r = rect.height * (0.10 + 0.42 * prog)
+    alpha = int(200 * (1.0 - prog))
+    rl.draw_ring(rl.Vector2(cx, cy), r, r + max(5.0, rect.height * 0.012),
+                 0, 360, 64, rl.Color(*rgb, alpha))
 
   def _draw_egpu_badge(self, rect: rl.Rectangle, t: float) -> None:
     """eGPU 표시 (왼쪽 위): 활성 흰색 / 붙는 중 노랑 점멸 / 오류 빨강 / 없음 회색."""
