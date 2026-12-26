@@ -661,6 +661,8 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "OnroadMinimalMode",
+            "OnroadMochiMode",
             "CarrotUiRenderer",
             "CarrotWebMode",
             "ShowModelView",
@@ -4867,6 +4869,36 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "화면",
+      "name": "OnroadMinimalMode",
+      "title": "주행 화면 최소 모드",
+      "descr": "콤마 기기 주행 화면에만 적용합니다 (외부 HUD 모니터는 그대로 다 보입니다). 켜면 현재 속도·차선·주행 경로(타이어 궤적 포함)만 보이고, 설정속도·날짜/시간·TPMS·기기 상태·앞차·제한속도 등 나머지 정보는 숨깁니다.\n0: 끄기\n1: 켜기",
+      "egroup": "DISPLAY",
+      "etitle": "Minimal Onroad Screen",
+      "edescr": "Device onroad screen only (the external HUD monitor is unchanged). When on, only the current speed, lane lines and driving path (with tire tracks) are shown; set speed, date/time, TPMS, device state, lead vehicle, speed limit and all other info are hidden.\n0: Off\n1: On",
+      "cgroup": "显示",
+      "ctitle": "行车极简模式",
+      "cdescr": "仅适用于本机行车画面（外部HUD监视器不变）。开启后仅显示当前车速、车道线和行驶路径（含轮胎轨迹），隐藏设定车速、日期/时间、胎压、设备状态、前车、限速等其余信息。\n0: 关闭\n1: 开启",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    {
+      "group": "화면",
+      "name": "OnroadMochiMode",
+      "title": "지브리 스타일 화면보호기",
+      "descr": "콤마 기기 주행 화면을 지브리 스타일 화면보호기로 바꿉니다 (외부 HUD 모니터는 그대로 다 보입니다). 비 오는 정거장의 숲 정령 그림이 주행 상황(깜빡이·차선변경·고양이버스·오토홀드·비상등 등)에 맞춰 바뀌고, eGPU 상태·정지신호 인식·현재 속도·크루즈 목표 속도가 함께 나옵니다.\n주행 화면을 650ms 길게 누르면 지브리 스타일 화면으로 바뀌고, 그 화면을 터치하면 주행 화면으로 돌아옵니다. 짧게 터치하면 바뀌지 않습니다.\n0: 끄기\n1: 켜기",
+      "egroup": "DISPLAY",
+      "etitle": "Ghibli Style Screensaver",
+      "edescr": "Replace the comma device onroad screen with the Ghibli style screensaver (the external HUD monitor is unchanged). Rainy bus-stop forest spirit scenes change with the driving situation, with eGPU status, stop-signal, current speed and cruise target speed indicators.\nLong-press the driving screen for 650ms to switch; touch the screensaver to return. A short tap does nothing.\n0: Off\n1: On",
+      "cgroup": "显示",
+      "ctitle": "麻糬屏保",
+      "cdescr": "将本机行车画面替换为麻糬角色屏保（外部HUD监视器不变）。开启后，黑色画面上只显示大眼睛麻糬，并根据行车情况变换表情（急减速、紧急制动、急加速、变道、转向灯、起步、接管、倒车、信号灯等待、自动驻车等）。\n长按行车画面650毫秒切换到麻糬画面，触摸麻糬画面返回行车画面。短按不切换。\n0: 关闭\n1: 开启",
+      "min": 0,
+      "max": 1,
+      "default": 0
     },
     {
       "group": "화면",

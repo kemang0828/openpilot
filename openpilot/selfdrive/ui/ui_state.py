@@ -111,6 +111,8 @@ class UIState:
 
     # Brightness and UI options
     self.show_brightness_ratio: float = 1.0
+    self.onroad_mochi: bool = False
+    self.onroad_face_mode: int = 0
     self.show_model_view: int = 0
     self.share_data: bool = False
     self.show_camera_with_cluster: bool = False
@@ -228,6 +230,10 @@ class UIState:
     self.show_date_time = self.params.get_int("ShowDateTime")
     self.show_radar_info = self.params.get_int("ShowRadarInfo")
     self.show_brightness_ratio: float = self.params.get_int("ShowCustomBrightness") / 100.0
+    # 지브리 스타일 화면보호기 (기기 주행 화면 대체, 외부 HUD는 건드리지 않음).
+    self.onroad_mochi = self.params.get_int("OnroadMochiMode") == 1
+    # 화면보호기는 지브리 스타일 단일 모드 (옛 OnroadFaceMode 값은 무시).
+    self.onroad_face_mode = 0
     self.show_model_view = self.params.get_int("ShowModelView")
     self.share_data = self.params.get_bool("ShareData")
     self.show_camera_with_cluster = self.params.get_int("ShowCameraWithCluster") == 1
