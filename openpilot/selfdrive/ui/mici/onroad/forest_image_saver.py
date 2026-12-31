@@ -112,6 +112,15 @@ ZOOM_EXPRS = {"accel", "decel", "emergency"}  # 고양이버스 정면 등장 �
 NAVI_BADGE_RGB = (255, 140, 0)
 NAVI_BORDER_RGB = (0, 255, 120)
 
+# 주차 중 글자 미리보기 전용 예시값. 실제 감속 신호를 만들거나 바꾸지 않고,
+# /tmp/forest-preview.txt에 curve/camera를 썼을 때 화면에만 6초간 그린다.
+_PREVIEW_DECEL_LABELS = {
+  "curve": ("CURVE", 45),
+  "vturn": ("CURVE", 45),
+  "camera": ("CAMERA", 60),
+  "cam": ("CAMERA", 60),
+}
+
 
 class ForestImageSaver(MochiSaver):
   def __init__(self):
@@ -133,6 +142,8 @@ class ForestImageSaver(MochiSaver):
     self._hide_started_at = 0.0  # 마지막으로 숨긴 시각 (네이티브 탭 가드용)
     self._walk_textures = None  # (rect 크기, 배경판 텍스처, 스프라이트 텍스처들)
     self._stopped_since = None  # 정지 시작 시각 (정지 장면 폴백용)
+    self._preview_cache_mtime = None
+    self._preview_cache_request = ""
     # 장면 그림 PNG 변환을 미리 해 둔다 (처음 장면이 바뀔 때 멈칫 방지)
     threading.Thread(target=self._preconvert, daemon=True).start()
 
@@ -264,21 +275,40 @@ class ForestImageSaver(MochiSaver):
       self._textures[expr] = gui_app.texture(str(png), w, h, keep_aspect_ratio=False)
     return self._textures[expr]
 
-  def _select_expression(self, now: float) -> None:
-    # 주차 중 미리보기: /tmp/forest-preview.txt에 장면 이름을 쓰면
-    # 정지 상태에서만 6초간 그 장면을 보여준다 (주행 신호를 속이지 않음).
+  def _preview_request(self) -> str:
+    """주차 중 미리보기 요청을 읽는다.
+
+    /tmp/forest-preview.txt에 장면 이름이나 curve/camera를 쓰면
+    정지 상태에서만 6초간 화면에 보여준다. 제어 신호는 읽지도,
+    만들지도, 바꾸지도 않는다.
+    """
     try:
       pf = Path("/tmp/forest-preview.txt")
-      if pf.exists() and time.time() - pf.stat().st_mtime < 6:
-        scene = pf.read_text().strip()
-        cs0 = ui_state.sm["carState"]
-        if scene in SCENE_FILES and (bool(cs0.standstill) or abs(float(cs0.vEgo)) < 0.5):
-          if scene != self._expr:
-            self._expr = scene
-            self._expr_change_t = rl.get_time()
-          return
+      stat = pf.stat()
+      mtime = stat.st_mtime_ns
+      if time.time() - stat.st_mtime >= 6:
+        return ""
+      if self._preview_cache_mtime != mtime:
+        self._preview_cache_mtime = mtime
+        self._preview_cache_request = pf.read_text().strip().lower()
+      request = self._preview_cache_request
+      if request not in SCENE_FILES and request not in _PREVIEW_DECEL_LABELS:
+        return ""
+      cs = ui_state.sm["carState"]
+      if not (bool(cs.standstill) or abs(float(cs.vEgo)) < 0.5):
+        return ""
+      return request
     except Exception:
-      pass
+      return ""
+
+  def _select_expression(self, now: float) -> None:
+    preview = self._preview_request()
+    if preview:
+      scene = preview if preview in SCENE_FILES else "driving"
+      if scene != self._expr:
+        self._expr = scene
+        self._expr_change_t = rl.get_time()
+      return
     # 모찌 로직을 먼저 돌려 인게이지/출발/오토홀드 상태 추적을 유지한다.
     # 단, 모찌 판정과 지브리 판정이 다르면 매 프레임 서로 덮어써
     # _expr_change_t가 계속 초기화되고(애니메이션 위상 리셋) 디버그 로그도
@@ -607,8 +637,7 @@ class ForestImageSaver(MochiSaver):
     self._draw_cruise_badge(rect)
     self._draw_decel_reason_badge(rect, t)
     try:
-      pf = Path("/tmp/forest-preview.txt")
-      if pf.exists() and time.time() - pf.stat().st_mtime < 6:
+      if self._preview_request():
         s = min(rect.width / 2160.0, rect.height / 1080.0)
         font = gui_app.font(FontWeight.BOLD)
         label = "PREVIEW"
@@ -864,6 +893,11 @@ class ForestImageSaver(MochiSaver):
     '커브 45 km/h'처럼 왜 느려지는지 보여준다.
     값은 carrotMan.desiredSpeed/desiredSource(최종 감속 후보)와
     vTurnSpeed(비전 커브 턴 속도, 부호=방향)에서 읽는다."""
+    preview = _PREVIEW_DECEL_LABELS.get(self._preview_request())
+    if preview is not None:
+      # 미리보기는 화면 전용이다. 이 경로에서는 제어 신호를 읽지 않는다.
+      self._draw_decel_reason_text(rect, preview[0], preview[1])
+      return
     try:
       cm = ui_state.sm["carrotMan"]
       desired = int(cm.desiredSpeed)
@@ -883,6 +917,9 @@ class ForestImageSaver(MochiSaver):
       else:
         return
     label = self._DECEL_SOURCE_LABELS.get(source, source or "SPEED CONTROL")
+    self._draw_decel_reason_text(rect, label, desired)
+
+  def _draw_decel_reason_text(self, rect: rl.Rectangle, label: str, desired: int) -> None:
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     reason, num, unit = label, f"{desired}", "km/h"
