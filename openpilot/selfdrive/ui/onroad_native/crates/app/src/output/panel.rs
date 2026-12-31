@@ -1,6 +1,5 @@
 use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use ingest::{CameraFrame, CameraStream};
 use platform::camera::{BufferKey, CameraBuffer};
@@ -20,10 +19,6 @@ use crate::record::Capture;
 /// GPU 가 이만큼 잇달아 제때 끝내지 못하면 멈춘 것으로 본다. 한 번에 0.1초까지 기다린다.
 const MAX_LATE: u32 = 10;
 
-/// 카메라 텍스처를 이만큼마다 새로 만든다. 처음에는 나오다가 몇 분 뒤 검게 남는
-/// 경우를 막기 위한 것으로, 프레임 수신은 정상인데 표시만 낡는 패턴에 대응한다.
-const CAMERA_REFRESH: Duration = Duration::from_secs(60);
-
 /// 칸의 순서대로 버려진다. GL 로 만든 것이 먼저, 화면이 맨 마지막이어야 한다.
 pub struct Panel {
     capture: Option<Capture>,
@@ -35,7 +30,6 @@ pub struct Panel {
     touch: Option<TouchPanel>,
     /// 지난 장면. 새 장면이 없으면 다시 깐다
     camera: gles::Video<'static>,
-    camera_refreshed_at: Instant,
     late: u32,
     /// 지난 화면에서 빠진 것이 있었음
     missing: bool,
@@ -74,7 +68,6 @@ impl Panel {
             stage,
             touch: None,
             camera: gles::Video::None,
-            camera_refreshed_at: Instant::now(),
             late: 0,
             missing: false,
             screen,
@@ -120,11 +113,6 @@ impl Panel {
     pub fn paint(&mut self, scene: &Scene, video: Video<'_>) -> Result<(), Failure> {
         match video {
             Video::New(stream, frame) => {
-                if self.camera_refreshed_at.elapsed() >= CAMERA_REFRESH {
-                    self.camera_refreshed_at = Instant::now();
-                    self.screen.forget_camera().map_err(|error| Failure::Gpu.because(error))?;
-                    eprintln!("carrot_onroad: 카메라 텍스처를 주기적으로 새로 만듭니다");
-                }
                 let texture = self.screen.camera_texture(&buffer(stream, &frame));
                 self.camera = gles::Video::External(texture.map_err(|error| Failure::Gpu.because(error))?);
             }
