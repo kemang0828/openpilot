@@ -42,6 +42,9 @@ struct Image {
     destroy: DestroyImage,
     /// 드라이버가 fd 를 복제하지 않을 수 있어 이미지와 함께 붙들어 둔다(`system/ui/lib/egl.py`와 같다)
     _fd: OwnedFd,
+    /// 만들 때 받은 버퍼의 fd 번호. 같은 이름(key)인데 번호가 다르면 버퍼가 새로
+    /// 만들어진 것이므로 옛 이미지를 쓰면 안 된다. 카메라 버퍼에만 쓴다.
+    source_fd: Option<i32>,
 }
 
 impl Drop for Image {
@@ -80,7 +83,7 @@ impl ImportedTexture {
 
     /// 이 버퍼를 비추는 텍스처. 다음에 부를 때까지 쓴다. 내용이 바뀐 것을 GPU 가 알도록 매번 다시 끼운다.
     pub fn show(&mut self, buffer: &CameraBuffer<'_>) -> Result<glow::Texture, Error> {
-        self.attach(buffer.key, || {
+        self.attach(buffer.key, Some(buffer.fd.as_raw_fd()), || {
             let fd = buffer.fd.try_clone_to_owned().map_err(Error::os("카메라 fd 복제"))?;
             let attributes = camera_attributes(buffer, fd.as_raw_fd());
             Ok((fd, attributes.into()))
@@ -96,7 +99,7 @@ impl ImportedTexture {
         export: impl FnOnce() -> Result<OwnedFd, Error>,
     ) -> Result<glow::Texture, Error> {
         let mut export = Some(export);
-        self.attach(key, || {
+        self.attach(key, None, || {
             let export = export.take().ok_or_else(|| Error::new("이미 꺼낸 버퍼입니다"))?;
             let fd = export()?;
             let attributes = ui_attributes(size, stride, fd.as_raw_fd());
@@ -107,15 +110,26 @@ impl ImportedTexture {
     fn attach(
         &mut self,
         key: BufferKey,
+        source_fd: Option<i32>,
         mut describe: impl FnMut() -> Result<(OwnedFd, Vec<egl::Int>), Error>,
     ) -> Result<glow::Texture, Error> {
+        // 같은 이름인데 버퍼 fd 가 바뀌었으면 camerad 가 버퍼를 새로 만든 것이다.
+        // 옛 EGLImage 를 계속 비추면 영상만 검게 남을 수 있어 버리고 새로 만든다.
+        let stale = match (source_fd, self.images.peek(key)) {
+            (Some(fd), Some(image)) => image.source_fd != Some(fd),
+            _ => false,
+        };
+        if stale {
+            eprintln!("carrot_onroad: 카메라 버퍼 fd 가 바뀌어 텍스처를 새로 만듭니다");
+            self.images.remove(key);
+        }
         // 몇 분 지나면 드라이버가 옛 EGLImage 를 검게 비추는 일이 있다.
         // 붙일 때 GL 오류가 나면 캐시를 버리고 새 이미지로 한 번 다시 붙인다.
         for attempt in 0..2 {
             let (create, destroy, display) = (self.create, self.destroy, self.display);
             let image = self.images.get(key, || {
                 let (fd, attributes) = describe()?;
-                import(create, destroy, display, fd, &attributes)
+                import(create, destroy, display, fd, source_fd, &attributes)
             })?;
             // SAFETY: 컨텍스트가 묶인 스레드이고 이미지는 살아 있다.
             unsafe { self.gl.bind_texture(TEXTURE_EXTERNAL, Some(self.texture)) };
@@ -144,6 +158,7 @@ fn import(
     destroy: DestroyImage,
     display: egl::Display,
     fd: OwnedFd,
+    source_fd: Option<i32>,
     attributes: &[egl::Int],
 ) -> Result<Image, Error> {
     let no_context = core::ptr::null_mut();
@@ -151,7 +166,7 @@ fn import(
     if raw.is_null() {
         return Err(Error::new("버퍼를 텍스처로 쓰지 못했습니다"));
     }
-    Ok(Image { raw, display, destroy, _fd: fd })
+    Ok(Image { raw, display, destroy, _fd: fd, source_fd })
 }
 
 fn ui_attributes([width, height]: [u32; 2], stride: u32, fd: i32) -> [egl::Int; 13] {

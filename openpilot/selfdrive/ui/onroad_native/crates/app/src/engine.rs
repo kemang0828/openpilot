@@ -248,6 +248,16 @@ impl<'a> Display<'a> {
             let seen = Seen { eye, id: frame.frame_id, end_ns: frame.end_ns, at: started };
             if let Some(before) = self.last.replace(seen).filter(|before| before.eye == eye) {
                 self.stats.dropped += u64::from(seen.id.saturating_sub(before.id.saturating_add(1)));
+                // 장면 번호가 되돌아가면 camerad 가 새로 시작해 버퍼가 바뀐 것이다.
+                // 연결 번호(session)는 그대로일 수 있어, 옛 버퍼로 만든 텍스처를
+                // 계속 비추면 영상만 검게 남는다. 그리기 전에 캐시를 버린다.
+                if seen.id + 100 < before.id {
+                    eprintln!(
+                        "carrot_onroad: 카메라 장면 번호가 {}에서 {}로 되돌아가 텍스처를 새로 만듭니다",
+                        before.id, seen.id
+                    );
+                    self.easel.output.forget_camera()?;
+                }
             }
         }
         if frame.is_some() {

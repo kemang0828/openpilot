@@ -47,6 +47,11 @@ impl<T> BufferCache<T> {
         Ok(&self.0[at].1)
     }
 
+    /// 이미 만든 것이 있으면 본다. 만들지는 않는다.
+    pub fn peek(&self, key: BufferKey) -> Option<&T> {
+        self.0.iter().find(|(known, _)| *known == key).map(|(_, value)| value)
+    }
+
     /// 만든 것이 낡아 못 쓰게 됐을 때 버린다. 다음에 부르면 새로 만든다.
     pub fn remove(&mut self, key: BufferKey) {
         self.0.retain(|(known, _)| *known != key);
