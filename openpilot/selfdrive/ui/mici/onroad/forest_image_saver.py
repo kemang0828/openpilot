@@ -611,7 +611,7 @@ class ForestImageSaver(MochiSaver):
       if pf.exists() and time.time() - pf.stat().st_mtime < 6:
         s = min(rect.width / 2160.0, rect.height / 1080.0)
         font = gui_app.font(FontWeight.BOLD)
-        label = "미리보기"
+        label = "PREVIEW"
         tw = measure_text_cached(font, label, int(54 * s)).x
         x = rect.x + (rect.width - tw) / 2
         rl.draw_rectangle_rounded(rl.Rectangle(x - 36 * s, rect.y + rect.height - 300 * s, tw + 72 * s, 92 * s), 0.4, 12, rl.Color(10, 14, 24, 190))
@@ -832,7 +832,7 @@ class ForestImageSaver(MochiSaver):
     is_set = 0 < target < 255
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
-    label, num, unit = "목표", (str(int(round(target))) if is_set else "--"), "km/h"
+    label, num, unit = "TARGET", (str(int(round(target))) if is_set else "--"), "km/h"
     label_size, num_size, unit_size = int(64 * s), int(162 * s), int(68 * s)
     lw = measure_text_cached(font, label, label_size).x
     nw = measure_text_cached(font, num, num_size).x
@@ -850,12 +850,12 @@ class ForestImageSaver(MochiSaver):
 
   # 감속 이유(desiredSource) 한글 이름: 갑자기 속도가 낮아지는 이유 표시용
   _DECEL_SOURCE_LABELS = {
-    "vturn": "커브", "route": "경로 턴", "turn": "턴", "atc": "턴",
-    "atc2": "다음 턴", "cam": "카메라", "section": "구간단속",
-    "bump": "방지턱", "road": "제한속도", "school": "어린이보호",
-    "hda": "순정 내비", "hda_section": "순정 구간", "hda_curve": "순정 커브",
-    "hda_ramp": "램프", "hda_atc": "순정 턴", "model": "모델",
-    "police": "경찰", "waze": "제보", "gas": "가속페달",
+    "vturn": "CURVE", "route": "ROUTE TURN", "turn": "TURN", "atc": "TURN",
+    "atc2": "NEXT TURN", "cam": "CAMERA", "section": "SECTION",
+    "bump": "SPEED BUMP", "road": "LIMIT", "school": "SCHOOL ZONE",
+    "hda": "STOCK NAVI", "hda_section": "STOCK SECTION", "hda_curve": "STOCK CURVE",
+    "hda_ramp": "RAMP", "hda_atc": "STOCK TURN", "model": "MODEL",
+    "police": "POLICE", "waze": "REPORT", "gas": "PEDAL",
   }
 
   def _draw_decel_reason_badge(self, rect: rl.Rectangle, t: float) -> None:
@@ -881,7 +881,7 @@ class ForestImageSaver(MochiSaver):
         desired, source = vturn, "vturn"
       else:
         return
-    label = self._DECEL_SOURCE_LABELS.get(source, source or "속도제어")
+    label = self._DECEL_SOURCE_LABELS.get(source, source or "SPEED CONTROL")
     s = min(rect.width / 2160.0, rect.height / 1080.0)
     font = gui_app.font(FontWeight.BOLD)
     reason, num, unit = label, f"{desired}", "km/h"
