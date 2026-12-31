@@ -775,18 +775,18 @@ class ForestImageSaver(MochiSaver):
                    rect.width - border, rect.height - border),
       border, rl.Color(*NAVI_BORDER_RGB, 255))
     font = gui_app.font(FontWeight.BOLD)
-    # 영어 글자만 작게: Navi 배지 글자·알약 높이를 함께 줄인다 (eGPU 배지는 그대로).
-    size = int(44 * s)
+    # Navi 글자는 줄이지 않고 원래 크기로 유지한다.
+    size = int(68 * s)
     tw = measure_text_cached(font, label, size).x
-    badge_w = tw + 88 * s
+    badge_w = tw + 132 * s
     # 신호등 배지(x = 오른쪽 끝 - 144 - 36, y = 30) 바로 왼쪽에 20 간격으로 붙인다
     traffic_x = rect.x + rect.width - 144 * s - 36 * s
     x, y = traffic_x - 20 * s - badge_w, rect.y + 30 * s
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, badge_w, 72 * s), 0.5, 12,
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, badge_w, 104 * s), 0.5, 12,
                               rl.Color(10, 14, 24, 190))
-    rl.draw_circle(int(x + 34 * s), int(y + 36 * s), int(25 * s), rl.Color(*rgb, 70))
-    rl.draw_circle(int(x + 34 * s), int(y + 36 * s), int(17 * s), rl.Color(*rgb, 255))
-    rl.draw_text_ex(font, label, rl.Vector2(x + 64 * s, y + 14 * s), size, 0,
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(37 * s), rl.Color(*rgb, 70))
+    rl.draw_circle(int(x + 50 * s), int(y + 52 * s), int(25 * s), rl.Color(*rgb, 255))
+    rl.draw_text_ex(font, label, rl.Vector2(x + 94 * s, y + 15 * s), size, 0,
                     rl.Color(*rgb, 255))
 
   def _draw_traffic_badge(self, rect: rl.Rectangle) -> None:
