@@ -3,7 +3,7 @@
   "abi": 4,
   "arch": "aarch64",
   "rust": "1.94.1",
-  "inputs": "ef9818b28fbd61c3cddefd37c8a23e6647880b786e8aef221f4f6e7eb259243c",
+  "inputs": "8a542e06252f3d990fd2aad7eba90e497d92c36523d53eaf6063c00fde0027f2",
   "shared": "6f10c9a57730e82cc94546729b8d6c5a2672e2d0fabe394378b0e3096c126162",
   "host": "824a8fe499f32bcc99921e513079ea19f77f83dc94c7a9c284537f444dd4c64b",
   "assets": [
@@ -16,7 +16,7 @@
     "images/experimental.png"
   ],
   "files": {
-    "libcarrot_onroad.so": "580af751025524730e486742b7fec59e0df9b84ef65722f1d76d49c88eb2c9ff"
+    "libcarrot_onroad.so": "664ec151ea793606bc3e6b6658ac1255958a81d1bbfcb2777fe45b92e581a85b"
   },
   "messages": {
     "Event": [
