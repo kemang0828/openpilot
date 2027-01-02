@@ -11,6 +11,23 @@ HELD = (243, 178, 133)
 BRAKE = (240, 56, 78)
 BLINK = (66, 194, 133)
 
+_DRAW_CIRCLE_GRADIENT_VECTOR = None
+
+
+def _draw_circle_gradient(radius, inner, outer):
+    # Newer raylib takes (Vector2 center, radius, inner, outer); older takes
+    # (center_x, center_y, radius, inner, outer). The 5-arg call raised
+    # "DrawCircleGradient expected 4 arguments, got 5" and killed the cluster.
+    global _DRAW_CIRCLE_GRADIENT_VECTOR
+    if _DRAW_CIRCLE_GRADIENT_VECTOR is not False:
+        try:
+            rl.draw_circle_gradient(rl.Vector2(0, 0), radius, inner, outer)
+            _DRAW_CIRCLE_GRADIENT_VECTOR = True
+            return
+        except TypeError:
+            _DRAW_CIRCLE_GRADIENT_VECTOR = False
+    rl.draw_circle_gradient(0, 0, radius, inner, outer)
+
 
 def side_light(x, height, color, phase=None):
     """C4 side_light wash, rim and outward sweep, scaled to the driving panel."""
@@ -18,7 +35,7 @@ def side_light(x, height, color, phase=None):
         rl.rl_push_matrix()
         rl.rl_translatef(cx, height / 2., 0.)
         rl.rl_scalef(1., ry / rx, 1.)
-        rl.draw_circle_gradient(0, 0, rx, rl_color(color, round(255 * opacity)), clear)
+        _draw_circle_gradient(rx, rl_color(color, round(255 * opacity)), clear)
         rl.rl_pop_matrix()
 
     pulse = math.sin(phase * math.pi) if phase is not None else 1.
